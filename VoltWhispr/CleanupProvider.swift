@@ -2,7 +2,20 @@ import Foundation
 
 /// A pluggable text-cleanup backend. Both the on-device (Apple Intelligence)
 /// and Claude implementations conform to this.
-protocol CleanupProvider {
+///
+/// `: Sendable` (added for Task 9): `DictationController` is `@MainActor`
+/// and holds providers as `any CleanupProvider` existentials, calling
+/// `await provider.clean(transcript)` from its main-actor-isolated method.
+/// Swift 6 requires a value crossing an isolation boundary on an `await`
+/// call to a nonisolated method to be `Sendable` — without this refinement
+/// the compiler rejects that call with "sending 'provider' risks causing
+/// data races" (sending a main-actor-isolated value to the nonisolated
+/// `clean` method). Both real conformers, `ClaudeCleanupService` and
+/// `AppleIntelligenceCleanupService`, are structs whose only stored
+/// properties are already-Sendable types (`String`, `URLSession`), so they
+/// remain conformant with no changes. Same pattern as Task 7's
+/// `SpeechDictating: Sendable`.
+protocol CleanupProvider: Sendable {
     func clean(_ transcript: String) async throws -> String
 }
 
