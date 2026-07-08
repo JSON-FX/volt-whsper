@@ -7,11 +7,8 @@ protocol KeychainReading {
 
 /// Stores the Anthropic API key in the macOS Keychain (generic password),
 /// scoped to this app's service identifier. Never plaintext.
-final class KeychainHelper: KeychainReading {
-    // Safe: all stored state below is an immutable `let` set once at init,
-    // and the underlying Security framework calls are thread-safe, so the
-    // shared instance has no mutable state that could race across threads.
-    nonisolated(unsafe) static let shared = KeychainHelper()
+final class KeychainHelper: KeychainReading, Sendable {
+    static let shared = KeychainHelper()
 
     private let service: String
     private let account: String
