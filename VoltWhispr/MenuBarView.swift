@@ -13,6 +13,16 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if !controller.lastResult.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Last dictation").font(.caption2).foregroundStyle(.tertiary)
+                    Text(controller.lastResult)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                }
+            }
             Divider()
             settingsSection
         }
@@ -99,6 +109,7 @@ struct MenuBarView: View {
     }
 
     private func beginRecordingHotkey() {
+        guard !recordingHotkey else { return }
         recordingHotkey = true
         var monitor: Any?
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
