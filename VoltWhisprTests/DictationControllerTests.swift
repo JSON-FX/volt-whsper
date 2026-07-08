@@ -1,0 +1,81 @@
+import XCTest
+@testable import VoltWhispr
+
+@MainActor
+final class DictationControllerTests: XCTestCase {
+    private func makeController(
+        speech: MockSpeech = MockSpeech(),
+        settings: AppSettings = AppSettings(defaults: UserDefaults(suiteName: "ctl.\(UUID().uuidString)")!),
+        keychain: MockKeychain = MockKeychain(),
+        availability: MockAvailability = MockAvailability(.available),
+        apple: MockProvider = MockProvider(.success("apple-clean")),
+        claude: MockProvider = MockProvider(.success("claude-clean")),
+        pasteboard: MockPasteboard = MockPasteboard()
+    ) -> DictationController {
+        DictationController(
+            engine: speech, settings: settings, keychain: keychain,
+            availability: availability, pasteboard: pasteboard,
+            appleProvider: { apple },
+            claudeProvider: { _, _ in claude }
+        )
+    }
+
+    func testToggleStartsRecording() async {
+        let speech = MockSpeech()
+        let c = makeController(speech: speech)
+        await c.toggle()
+        XCTAssertEqual(c.state, .recording)
+        XCTAssertTrue(speech.startCalled)
+    }
+
+    func testFullCycleAppleDefaultWritesClipboard() async {
+        let apple = MockProvider(.success("Cleaned text."))
+        let pb = MockPasteboard()
+        let c = makeController(apple: apple, pasteboard: pb)
+        await c.toggle()                 // idle -> recording
+        await c.toggle()                 // recording -> cleaning -> done
+        XCTAssertEqual(apple.receivedTranscript, "hello world")
+        XCTAssertEqual(pb.written, "Cleaned text.")
+        XCTAssertEqual(c.state, .done(preview: "Cleaned text."))
+        XCTAssertEqual(c.lastResult, "Cleaned text.")
+    }
+
+    func testFallbackToClaudeWhenAppleUnavailableWithKey() async {
+        let claude = MockProvider(.success("via claude"))
+        let c = makeController(keychain: MockKeychain(key: "sk-ant"),
+                               availability: MockAvailability(.unavailable("off")),
+                               claude: claude)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(claude.receivedTranscript, "hello world")
+        XCTAssertEqual(c.state, .done(preview: "via claude"))
+    }
+
+    func testAppleUnavailableNoKeyErrors() async {
+        let c = makeController(keychain: MockKeychain(key: nil),
+                               availability: MockAvailability(.unavailable("off")))
+        await c.toggle(); await c.toggle()
+        guard case .error = c.state else { return XCTFail("expected error, got \(c.state)") }
+    }
+
+    func testClaudeEngineWithoutKeyErrors() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "ctl.\(UUID().uuidString)")!)
+        s.engine = .claude
+        let c = makeController(settings: s, keychain: MockKeychain(key: nil))
+        await c.toggle(); await c.toggle()
+        guard case .error = c.state else { return XCTFail("expected error") }
+    }
+
+    func testEmptyTranscriptReturnsToIdle() async {
+        let speech = MockSpeech(); speech.transcriptToReturn = "   "
+        let c = makeController(speech: speech)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(c.state, .idle)
+    }
+
+    func testProviderFailureSurfacesError() async {
+        let apple = MockProvider(.failure(.apiError("boom")))
+        let c = makeController(apple: apple)
+        await c.toggle(); await c.toggle()
+        guard case .error = c.state else { return XCTFail("expected error") }
+    }
+}
