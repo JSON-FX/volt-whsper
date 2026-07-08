@@ -32,6 +32,11 @@ final class ClaudeCleanupServiceTests: XCTestCase {
         XCTAssertEqual(json["max_tokens"] as? Int, 4096)
         XCTAssertNil(json["thinking"])
         XCTAssertEqual(json["system"] as? String, CleanupPrompt.system)
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let messages = json["messages"] as? [[String: Any]]
+        XCTAssertEqual(messages?.count, 1)
+        XCTAssertEqual(messages?.first?["role"] as? String, "user")
+        XCTAssertEqual(messages?.first?["content"] as? String, "hi")
     }
 
     func testMissingKeyThrows() async {
