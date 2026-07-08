@@ -1,0 +1,69 @@
+import Foundation
+import Carbon.HIToolbox
+
+enum CleanupEngine: String, CaseIterable, Codable {
+    case appleIntelligence
+    case claude
+}
+
+struct ClaudeModel: Identifiable, Hashable {
+    let id: String
+    let displayName: String
+
+    static let all: [ClaudeModel] = [
+        ClaudeModel(id: "claude-haiku-4-5", displayName: "Haiku 4.5 (fast)"),
+        ClaudeModel(id: "claude-sonnet-5", displayName: "Sonnet 5"),
+        ClaudeModel(id: "claude-opus-4-8", displayName: "Opus 4.8"),
+        ClaudeModel(id: "claude-fable-5", displayName: "Fable 5"),
+    ]
+    static let defaultID = "claude-haiku-4-5"
+}
+
+struct HotkeyConfig: Equatable {
+    var keyCode: UInt32
+    var modifiers: UInt32   // Carbon modifier mask (controlKey/optionKey/cmdKey/shiftKey)
+
+    static let defaultConfig = HotkeyConfig(
+        keyCode: UInt32(kVK_Space),
+        modifiers: UInt32(controlKey | optionKey)
+    )
+}
+
+final class AppSettings: ObservableObject {
+    private let defaults: UserDefaults
+
+    private enum Key {
+        static let engine = "cleanupEngine"
+        static let model = "claudeModelID"
+        static let hotkeyCode = "hotkeyKeyCode"
+        static let hotkeyMods = "hotkeyModifiers"
+    }
+
+    @Published var engine: CleanupEngine {
+        didSet { defaults.set(engine.rawValue, forKey: Key.engine) }
+    }
+    @Published var claudeModelID: String {
+        didSet { defaults.set(claudeModelID, forKey: Key.model) }
+    }
+    @Published var hotkey: HotkeyConfig {
+        didSet {
+            defaults.set(Int(hotkey.keyCode), forKey: Key.hotkeyCode)
+            defaults.set(Int(hotkey.modifiers), forKey: Key.hotkeyMods)
+        }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.engine = CleanupEngine(rawValue: defaults.string(forKey: Key.engine) ?? "")
+            ?? .appleIntelligence
+        self.claudeModelID = defaults.string(forKey: Key.model) ?? ClaudeModel.defaultID
+        if defaults.object(forKey: Key.hotkeyCode) != nil {
+            self.hotkey = HotkeyConfig(
+                keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),
+                modifiers: UInt32(defaults.integer(forKey: Key.hotkeyMods))
+            )
+        } else {
+            self.hotkey = .defaultConfig
+        }
+    }
+}
