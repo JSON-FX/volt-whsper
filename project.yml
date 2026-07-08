@@ -1,0 +1,50 @@
+name: VoltWhispr
+options:
+  bundleIdPrefix: com.voltcontent
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+    # Set DEVELOPMENT_TEAM to your Personal Team ID and re-run `xcodegen generate`
+    # to sign for daily use. CLI builds/tests below pass CODE_SIGNING_ALLOWED=NO.
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  VoltWhispr:
+    type: application
+    platform: macOS
+    sources:
+      - VoltWhispr
+    info:
+      path: VoltWhispr/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleDisplayName: Volt Whispr
+        NSMicrophoneUsageDescription: Volt Whispr records your microphone to transcribe speech on-device.
+        NSSpeechRecognitionUsageDescription: Volt Whispr transcribes your speech on-device using Apple's Speech framework.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.voltcontent.voltwhispr
+  VoltWhisprTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - VoltWhisprTests
+    dependencies:
+      - target: VoltWhispr
+    settings:
+      base:
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/VoltWhispr.app/Contents/MacOS/VoltWhispr"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  VoltWhispr:
+    build:
+      targets:
+        VoltWhispr: all
+        VoltWhisprTests: [test]
+    test:
+      targets:
+        - VoltWhisprTests
