@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import Speech
 
-protocol SpeechDictating {
+protocol SpeechDictating: Sendable {
     func requestPermissions() async -> Bool
     func startRecording() throws
     /// Ends capture and returns the final transcript (or the best partial).
@@ -15,7 +15,32 @@ protocol SpeechDictating {
 /// recognizer can guarantee on-device recognition. Never falls back to
 /// server-based recognition.
 @MainActor
-final class SpeechDictationEngine: @MainActor SpeechDictating {
+// Conformance clause notes (both required once `SpeechDictating` refines
+// `Sendable`; neither was needed before):
+//
+// - `@preconcurrency SpeechDictating` replaces Task 7's isolated-conformance
+//   spelling (`@MainActor SpeechDictating`, SE-0470) for this conformance.
+//   That spelling now hits a *hard* compiler error — isolated conformances
+//   cannot be formed to a `SendableMetatype`-inheriting protocol (Swift
+//   rejects it outright: "cannot form main actor-isolated conformance ...
+//   to SendableMetatype-inheriting protocol"), because a conformance that's
+//   only usable while known-isolated to MainActor is incompatible with a
+//   protocol promising the type is safe to hand to any isolation domain.
+//   `@preconcurrency` is what's left of the compiler's original three
+//   suggested fixes (`@MainActor` / `nonisolated` / `@preconcurrency`):
+//   `nonisolated` is still a dead end (`startRecording()` synchronously
+//   touches `@MainActor`-isolated stored state and, being non-`async`,
+//   cannot `await`-hop out of that), and `@MainActor` is now the hard error
+//   above. `@preconcurrency` still lets `startRecording()` (a synchronous,
+//   non-`async` requirement) be satisfied by a `@MainActor`-isolated
+//   witness, downgrading the isolation-crossing check to a warning (none
+//   surfaces here — see Task 7's `finishRecording()`/`resolveFinal` design
+//   plus this type never being handed off pre-hop, below).
+// - `@unchecked Sendable`: every stored property is `@MainActor`-isolated,
+//   so all of this type's mutable state is confined to the main actor and
+//   can only ever be accessed serially from it — the compiler just can't
+//   derive that automatically for a plain (non-isolated) conformance.
+final class SpeechDictationEngine: @preconcurrency SpeechDictating, @unchecked Sendable {
     enum EngineError: Error {
         case recognizerUnavailable
         case onDeviceUnavailable
