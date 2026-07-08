@@ -12,10 +12,21 @@ final class MockSpeech: SpeechDictating, @unchecked Sendable {
     var startError: Error?
     var transcriptToReturn = "hello world"
     private(set) var startCalled = false
+    // Added for Task 9's busy-state-guard fix: `startCalled` (above) only
+    // records *that* a start happened, not *how many*. Guarding against a
+    // spurious `startRecording()` firing during `.cleaning` needs a count
+    // (e.g. "still 1 after a second toggle() while busy"), so this is
+    // ADDED alongside `startCalled` rather than replacing it — every
+    // existing test asserting on `startCalled` is untouched.
+    private(set) var startCount = 0
     private(set) var finishCalled = false
 
     func requestPermissions() async -> Bool { permissionsGranted }
-    func startRecording() throws { startCalled = true; if let e = startError { throw e } }
+    func startRecording() throws {
+        startCalled = true
+        startCount += 1
+        if let e = startError { throw e }
+    }
     func finishRecording() async -> String { finishCalled = true; return transcriptToReturn }
 }
 
@@ -30,6 +41,61 @@ final class MockProvider: CleanupProvider, @unchecked Sendable {
     func clean(_ transcript: String) async throws -> String {
         receivedTranscript = transcript
         switch result { case .success(let s): return s; case .failure(let e): throw e }
+    }
+}
+
+// Added for Task 9's busy-state-guard fix: a cleanup provider whose
+// `clean(_:)` suspends until the test calls `release()`. Lets
+// `DictationControllerTests.testToggleIgnoredWhileCleaning` deterministically
+// hold the controller in `.cleaning` (busy) and exercise `toggle()`'s guard
+// against a second hotkey press while cleanup is in flight — no sleeps,
+// just continuations, so ordering is exact.
+//
+// @unchecked Sendable: same rationale as MockSpeech/MockProvider above —
+// BlockingProvider conforms to `CleanupProvider: Sendable`, so the class
+// must satisfy Sendable despite its mutable continuation-tracking state.
+// `clean(_:)` is a nonisolated protocol requirement, invoked via `await`
+// from `DictationController`'s @MainActor `stopAndClean()`; a nonisolated
+// `async` function doesn't hop off the caller's executor on its own, so it
+// keeps running on the main actor until *it* suspends. `waitUntilCleanStarted()`
+// and `release()` are likewise only ever called directly from the @MainActor
+// test method. So every access here is in fact serialized on the main actor
+// — the compiler just can't derive that automatically for a plain class.
+final class BlockingProvider: CleanupProvider, @unchecked Sendable {
+    /// What `clean(_:)` returns once released.
+    var resultToReturn = "blocked-clean"
+
+    private var hasStarted = false
+    private var startedContinuation: CheckedContinuation<Void, Never>?
+    private var released = false
+    private var releaseContinuation: CheckedContinuation<Void, Never>?
+
+    /// Suspends until `clean(_:)` has been entered — i.e. the controller is
+    /// now sitting in `.cleaning`, blocked on `release()`.
+    func waitUntilCleanStarted() async {
+        if hasStarted { return }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            startedContinuation = c
+        }
+    }
+
+    /// Unblocks a suspended (or not-yet-entered) `clean(_:)` call.
+    func release() {
+        released = true
+        releaseContinuation?.resume()
+        releaseContinuation = nil
+    }
+
+    func clean(_ transcript: String) async throws -> String {
+        hasStarted = true
+        startedContinuation?.resume()
+        startedContinuation = nil
+        if !released {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                releaseContinuation = c
+            }
+        }
+        return resultToReturn
     }
 }
 

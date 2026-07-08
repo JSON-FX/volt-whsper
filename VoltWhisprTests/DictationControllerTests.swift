@@ -8,7 +8,12 @@ final class DictationControllerTests: XCTestCase {
         settings: AppSettings = AppSettings(defaults: UserDefaults(suiteName: "ctl.\(UUID().uuidString)")!),
         keychain: MockKeychain = MockKeychain(),
         availability: MockAvailability = MockAvailability(.available),
-        apple: MockProvider = MockProvider(.success("apple-clean")),
+        // Widened from `MockProvider` to `any CleanupProvider` for Task 9's
+        // busy-state-guard fix: `testToggleIgnoredWhileCleaning` needs to
+        // pass a `BlockingProvider` here instead. Existing call sites are
+        // unaffected — they pass concrete `MockProvider` values, which
+        // still convert implicitly to the existential.
+        apple: any CleanupProvider = MockProvider(.success("apple-clean")),
         claude: MockProvider = MockProvider(.success("claude-clean")),
         pasteboard: MockPasteboard = MockPasteboard()
     ) -> DictationController {
@@ -77,5 +82,34 @@ final class DictationControllerTests: XCTestCase {
         let c = makeController(apple: apple)
         await c.toggle(); await c.toggle()
         guard case .error = c.state else { return XCTFail("expected error") }
+    }
+
+    /// Guards against the bug where `toggle()`'s hotkey entry point treated
+    /// `.cleaning` (cleanup in flight) as "start a new recording": stop
+    /// (-> `.cleaning`, cleanup awaiting) then immediately press the hotkey
+    /// again used to run a spurious `startRecording()` mid-cleanup, and the
+    /// in-flight `stopAndClean()` would then overwrite `.recording` with
+    /// `.done` — real state corruption. `toggle()` must ignore presses while
+    /// `.cleaning` and only start from `.idle`/`.done`/`.error`.
+    func testToggleIgnoredWhileCleaning() async {
+        let speech = MockSpeech()
+        let blocking = BlockingProvider()
+        let c = makeController(speech: speech, apple: blocking)
+
+        await c.toggle()                          // idle -> recording
+        XCTAssertEqual(c.state, .recording)
+        XCTAssertEqual(speech.startCount, 1)
+
+        let stopTask = Task { await c.toggle() }   // recording -> cleaning; clean() blocks
+        await blocking.waitUntilCleanStarted()
+        XCTAssertEqual(c.state, .cleaning)
+
+        await c.toggle()                          // hotkey pressed again while busy: must be ignored
+        XCTAssertEqual(c.state, .cleaning)
+        XCTAssertEqual(speech.startCount, 1)       // no spurious recording started
+
+        blocking.release()
+        await stopTask.value
+        XCTAssertEqual(c.state, .done(preview: blocking.resultToReturn))
     }
 }

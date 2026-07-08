@@ -44,7 +44,9 @@ final class DictationController: ObservableObject {
         switch state {
         case .recording:
             await stopAndClean()
-        default:
+        case .cleaning:
+            break   // busy: ignore hotkey presses while cleanup is in flight
+        case .idle, .done, .error:
             startRecording()
         }
     }
