@@ -23,11 +23,17 @@ struct DictationApp: App {
         _settings = StateObject(wrappedValue: settings)
         _controller = StateObject(wrappedValue: controller)
 
-        // Register hotkey + request permissions on launch.
-        hotkeyManager.register(settings.hotkey)
+        // Register hotkey + request permissions on launch. Skipped when the
+        // process is hosting XCTest (TEST_HOST/BUNDLE_LOADER launch the app
+        // to run the test bundle), so test runs don't trigger real global
+        // hotkey registration or Speech/mic permission prompts.
+        let isRunningTests = NSClassFromString("XCTestCase") != nil
         let c = controller
-        hotkeyManager.onHotkey = { Task { @MainActor in await c.toggle() } }
-        Task { @MainActor in _ = await c.requestPermissions() }
+        if !isRunningTests {
+            hotkeyManager.register(settings.hotkey)
+            hotkeyManager.onHotkey = { Task { @MainActor in await c.toggle() } }
+            Task { @MainActor in _ = await c.requestPermissions() }
+        }
     }
 
     var body: some Scene {
