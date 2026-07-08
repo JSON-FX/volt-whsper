@@ -70,12 +70,18 @@ final class SpeechDictationEngine: @preconcurrency SpeechDictating, @unchecked S
     private var finalizeTimeoutTask: Task<Void, Never>?
 
     func requestPermissions() async -> Bool {
+        // The authorization completion handlers are invoked by the frameworks on
+        // a background queue. They MUST be @Sendable (non-isolated) — otherwise,
+        // inside this @MainActor type, they inherit main-actor isolation and
+        // Swift 6's runtime isolation check traps (EXC_BREAKPOINT) the moment the
+        // framework calls them off the main thread. Resuming a CheckedContinuation
+        // (which is Sendable) is safe from any thread.
         let speech = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in c.resume(returning: status) }
         }
         guard speech == .authorized else { return false }
         return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            AVCaptureDevice.requestAccess(for: .audio) { c.resume(returning: $0) }
+            AVCaptureDevice.requestAccess(for: .audio) { @Sendable granted in c.resume(returning: granted) }
         }
     }
 
@@ -96,29 +102,37 @@ final class SpeechDictationEngine: @preconcurrency SpeechDictating, @unchecked S
         let input = audioEngine.inputNode
         let format = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
-        // Captures the local `request` constant, not `self`: this block runs
-        // on CoreAudio's real-time render thread (not the main thread), so it
-        // must not touch `self`'s main-actor-isolated state. Swift 6 doesn't
-        // flag `self?.request?.append(buffer)` here — AVAudioNodeTapBlock and
-        // SFSpeechAudioBufferRecognitionRequest carry no Sendable/actor
-        // annotations for the compiler to check against — but the race is
-        // real: `request` is reassigned/nilled from the main actor in
-        // `startRecording()`/`finishRecording()` while this block would be
-        // concurrently reading it from the render thread.
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
+        // The tap block runs on CoreAudio's real-time render thread, so it must
+        // be @Sendable (non-isolated): inside this @MainActor type a plain
+        // closure inherits main-actor isolation, and Swift 6's runtime isolation
+        // check would trap when the audio engine invokes it off the main thread.
+        // `request` is captured via a nonisolated(unsafe) local because
+        // SFSpeechAudioBufferRecognitionRequest isn't Sendable; appending buffers
+        // to it from the audio callback is Apple's documented pattern.
+        nonisolated(unsafe) let tapRequest = request
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
+            tapRequest.append(buffer)
         }
         audioEngine.prepare()
         try audioEngine.start()
 
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        // @Sendable: the recognizer invokes this handler on a background queue.
+        // Without it, the closure inherits this @MainActor type's isolation and
+        // Swift 6 traps at runtime when called off-main. All main-actor state
+        // access is hopped via the inner `Task { @MainActor in }`.
+        recognitionTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             guard let self else { return }
+            // Extract Sendable values on the recognizer's queue; only String/Bool
+            // cross to the main actor (SFSpeechRecognitionResult isn't Sendable).
+            let transcript = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal ?? false
+            let hadError = error != nil
             Task { @MainActor in
-                if let result {
-                    self.latestTranscript = result.bestTranscription.formattedString
-                    if result.isFinal { self.resolveFinal(with: self.latestTranscript) }
+                if let transcript {
+                    self.latestTranscript = transcript
+                    if isFinal { self.resolveFinal(with: self.latestTranscript) }
                 }
-                if error != nil { self.resolveFinal(with: self.latestTranscript) }
+                if hadError { self.resolveFinal(with: self.latestTranscript) }
             }
         }
     }
