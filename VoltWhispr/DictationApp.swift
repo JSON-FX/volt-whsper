@@ -23,6 +23,7 @@ struct DictationApp: App {
             pasteboard: SystemPasteboard(),
             paster: SystemPaster(),
             history: history,
+            appContextReader: AXAppContextReader(),
             appleProvider: { options in AppleIntelligenceCleanupService(options: options) },
             claudeProvider: { key, model, options in
                 ClaudeCleanupService(apiKey: key, model: model, options: options)

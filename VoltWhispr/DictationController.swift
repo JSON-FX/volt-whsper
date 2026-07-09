@@ -30,6 +30,7 @@ final class DictationController: ObservableObject {
     private let pasteboard: PasteboardWriting
     private let paster: KeystrokePasting
     private let history: HistoryRecording
+    private let appContextReader: AppContextReading
     private let appleProvider: (_ options: CleanupOptions) -> CleanupProvider
     private let claudeProvider: (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider
 
@@ -40,6 +41,7 @@ final class DictationController: ObservableObject {
          pasteboard: PasteboardWriting,
          paster: KeystrokePasting,
          history: HistoryRecording,
+         appContextReader: AppContextReading,
          appleProvider: @escaping (_ options: CleanupOptions) -> CleanupProvider,
          claudeProvider: @escaping (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider) {
         self.engine = engine
@@ -49,6 +51,7 @@ final class DictationController: ObservableObject {
         self.pasteboard = pasteboard
         self.paster = paster
         self.history = history
+        self.appContextReader = appContextReader
         self.appleProvider = appleProvider
         self.claudeProvider = claudeProvider
     }
@@ -144,7 +147,12 @@ final class DictationController: ObservableObject {
     /// text) and a Claude key is configured, retry with Claude rather than
     /// failing outright.
     private func cleanup(_ transcript: String) async throws -> String {
-        let options = CleanupOptions(vocabulary: settings.vocabularyTerms, style: settings.cleanupStyle)
+        let appContext = settings.appContextEnabled
+            ? appContextReader.readContext(allowlist: settings.appContextAllowlist)
+            : nil
+        let options = CleanupOptions(vocabulary: settings.vocabularyTerms,
+                                     style: settings.cleanupStyle,
+                                     appContext: appContext)
         switch settings.engine {
         case .appleIntelligence:
             switch availability.check() {

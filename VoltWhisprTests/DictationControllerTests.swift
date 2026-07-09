@@ -17,12 +17,13 @@ final class DictationControllerTests: XCTestCase {
         claude: MockProvider = MockProvider(.success("claude-clean")),
         pasteboard: MockPasteboard = MockPasteboard(),
         paster: MockPaster = MockPaster(),
-        history: HistoryRecording = MockHistory()
+        history: HistoryRecording = MockHistory(),
+        appContextReader: AppContextReading = MockAppContextReader()
     ) -> DictationController {
         DictationController(
             engine: speech, settings: settings, keychain: keychain,
             availability: availability, pasteboard: pasteboard, paster: paster,
-            history: history,
+            history: history, appContextReader: appContextReader,
             appleProvider: { _ in apple },
             claudeProvider: { _, _, _ in claude }
         )
@@ -202,5 +203,38 @@ final class DictationControllerTests: XCTestCase {
         let c = makeController(speech: speech, history: history)
         await c.toggle(); await c.toggle()
         XCTAssertTrue(history.added.isEmpty)
+    }
+
+    /// When `appContextEnabled` is on, cleanup reads app context exactly once
+    /// and threads the result into `CleanupOptions` passed to the provider.
+    func testAppContextReadAndThreadedWhenEnabled() async {
+        let ctx = AppContext(appName: "Slack", bundleID: "com.tinyspeck.slackmacgap",
+                             focusedText: "d", surroundingText: "t")
+        let reader = MockAppContextReader(); reader.contextToReturn = ctx
+        let s = AppSettings(defaults: UserDefaults(suiteName: "ac.\(UUID().uuidString)")!)
+        s.appContextEnabled = true
+        var captured: CleanupOptions?
+        let apple = MockProvider(.success("cleaned"))
+        let c = DictationController(
+            engine: MockSpeech(), settings: s, keychain: MockKeychain(),
+            availability: MockAvailability(.available), pasteboard: MockPasteboard(),
+            paster: MockPaster(), history: MockHistory(), appContextReader: reader,
+            appleProvider: { opts in captured = opts; return apple },
+            claudeProvider: { _, _, _ in apple })
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(reader.readCount, 1)
+        XCTAssertEqual(captured?.appContext, ctx)
+    }
+
+    /// When `appContextEnabled` is off, cleanup must not read app context at
+    /// all (no AX traversal cost, no risk of leaking on-screen text).
+    func testAppContextSkippedWhenDisabled() async {
+        let reader = MockAppContextReader()
+        reader.contextToReturn = AppContext(appName: "X", bundleID: "b", focusedText: "f", surroundingText: "s")
+        let s = AppSettings(defaults: UserDefaults(suiteName: "ac.\(UUID().uuidString)")!)
+        s.appContextEnabled = false
+        let c = makeController(settings: s, appContextReader: reader)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(reader.readCount, 0)
     }
 }

@@ -139,3 +139,13 @@ final class MockHistory: HistoryRecording, @unchecked Sendable {
     private(set) var added: [String] = []
     func add(_ text: String) { added.append(text) }
 }
+
+// @unchecked Sendable: matches this file's other mocks (see MockSpeech above)
+// — MockAppContextReader's mutable state is only ever touched from @MainActor
+// test methods, so there's no real concurrent access, but the compiler can't
+// derive that automatically for a plain class with mutable stored properties.
+final class MockAppContextReader: AppContextReading, @unchecked Sendable {
+    var contextToReturn: AppContext?
+    private(set) var readCount = 0
+    func readContext(allowlist: Set<String>) -> AppContext? { readCount += 1; return contextToReturn }
+}
