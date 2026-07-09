@@ -32,8 +32,11 @@ final class FrontmostAppTracker: ObservableObject {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let id = app.bundleIdentifier, id != selfID else { return }
             let name = app.localizedName ?? id
-            // queue: .main guarantees this runs on the main thread.
-            MainActor.assumeIsolated { self?.lastApp = App(name: name, bundleID: id) }
+            // Hop to the main actor to publish. Safer than `assumeIsolated`
+            // (which hard-traps if the block ever runs off the main actor's
+            // executor), and updating @Published state asynchronously avoids
+            // re-entering SwiftUI's update graph from inside the notification.
+            Task { @MainActor in self?.lastApp = App(name: name, bundleID: id) }
         }
     }
 

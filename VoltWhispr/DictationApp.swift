@@ -7,7 +7,11 @@ struct DictationApp: App {
     @StateObject private var history: HistoryStore
     private let keychain = KeychainHelper.shared
     private let hotkeyManager = HotkeyManager()
-    private let frontmostTracker = FrontmostAppTracker()
+    // @StateObject (not a plain `let`): it's an ObservableObject the UI observes
+    // via @ObservedObject, and it owns an NSWorkspace notification observer.
+    // SwiftUI may re-init the App value; a plain `let` would spawn a duplicate
+    // tracker+observer each time. @StateObject guarantees create-once.
+    @StateObject private var frontmostTracker: FrontmostAppTracker
     /// Owns the floating waveform pill shown while recording (nil under XCTest).
     private let recordingIndicator: RecordingIndicator?
 
@@ -34,6 +38,7 @@ struct DictationApp: App {
         _settings = StateObject(wrappedValue: settings)
         _controller = StateObject(wrappedValue: controller)
         _history = StateObject(wrappedValue: history)
+        _frontmostTracker = StateObject(wrappedValue: FrontmostAppTracker())
 
         // Register hotkey + request permissions on launch. Skipped when the
         // process is hosting XCTest (TEST_HOST/BUNDLE_LOADER launch the app
