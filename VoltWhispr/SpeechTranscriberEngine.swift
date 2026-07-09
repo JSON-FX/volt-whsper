@@ -198,18 +198,26 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         inputContinuation?.finish()
         inputContinuation = nil
 
-        // Ensure start ran before finalizing (ordering), but bounded so a stuck
-        // start can't freeze stop.
+        // Ensure start ran before finalizing (ordering), but bounded — and cancel
+        // the orphan if it overran, so it can't run concurrently with finalize.
         await awaitBounded(startTask, timeoutNanos: 2_000_000_000)
+        startTask?.cancel()
         startTask = nil
 
-        do { try await analyzer?.finalizeAndFinishThroughEndOfInput() }
-        catch { AppLog.trace("finalize error: \(String(describing: error))"); recognitionError = error }
+        // Finalize is itself a framework await; bound it so it can't freeze stop.
+        let finalizeTask = Task { @MainActor [weak self] in
+            do { try await self?.analyzer?.finalizeAndFinishThroughEndOfInput() }
+            catch {
+                AppLog.trace("finalize error: \(String(describing: error))")
+                self?.recognitionError = error
+            }
+        }
+        await awaitBounded(finalizeTask, timeoutNanos: 2_000_000_000)
+        finalizeTask.cancel()
 
-        // Bounded drain: never structurally await the results task (its stream
-        // may not terminate on cancellation); give up after ~2s and move on.
+        // Bounded drain of the results task; never structurally await it.
         await awaitBounded(resultsTask, timeoutNanos: 2_000_000_000)
-        resultsTask?.cancel()   // fire-and-forget; do NOT await
+        resultsTask?.cancel()
         resultsTask = nil
         analyzer = nil
 
