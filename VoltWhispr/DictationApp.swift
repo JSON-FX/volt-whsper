@@ -12,7 +12,7 @@ struct DictationApp: App {
     init() {
         let settings = AppSettings()
         let keychain = KeychainHelper.shared
-        let engine = SpeechDictationEngine()
+        let engine = SpeechTranscriberEngine(vocabulary: { settings.vocabularyTerms })
         let controller = DictationController(
             engine: engine,
             settings: settings,
@@ -39,6 +39,7 @@ struct DictationApp: App {
             hotkeyManager.onHotkey = { AppLog.trace("onHotkey fired"); Task { @MainActor in await c.toggle() } }
             engine.audioLevelHandler = { level in Task { @MainActor in c.handleAudioLevel(level) } }
             recordingIndicator = RecordingIndicator(controller: controller)
+            Task { try? await engine.prepare() }
             Task { @MainActor in
                 let ok = await c.requestPermissions()
                 AppLog.trace("launch: requestPermissions -> \(ok)")

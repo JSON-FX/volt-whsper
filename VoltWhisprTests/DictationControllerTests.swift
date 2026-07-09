@@ -104,13 +104,13 @@ final class DictationControllerTests: XCTestCase {
     /// silent empty-transcript return to idle.
     func testEngineFinishErrorSurfacesError() async {
         let speech = MockSpeech()
-        speech.finishError = SpeechDictationEngine.EngineError.dictationDisabled
+        speech.finishError = SpeechTranscriberEngine.EngineError.recognitionFailed("boom")
         let c = makeController(speech: speech)
         await c.toggle(); await c.toggle()
         guard case .error(let message) = c.state else {
             return XCTFail("expected error, got \(c.state)")
         }
-        XCTAssertTrue(message.contains("Dictation"), "message should tell the user how to fix it: \(message)")
+        XCTAssertTrue(message.contains("Speech recognition failed"), "message should surface the failure: \(message)")
     }
 
     /// Guards against the bug where `toggle()`'s hotkey entry point treated

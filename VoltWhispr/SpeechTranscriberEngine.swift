@@ -2,15 +2,26 @@ import Foundation
 import AVFoundation
 import Speech
 
+protocol SpeechDictating: Sendable {
+    func requestPermissions() async -> Bool
+    func startRecording() throws
+    /// Ends capture and returns the final transcript (or the best partial).
+    /// Throws when recognition failed outright and produced no transcript
+    /// (e.g. on-device recognition is unavailable), so the failure surfaces
+    /// as a visible error state instead of a silent empty result.
+    func finishRecording() async throws -> String
+}
+
 /// On-device dictation via macOS 26 SpeechAnalyzer/SpeechTranscriber. Audio
-/// never leaves the Mac. Conforms to the same `SpeechDictating` seam the app
-/// already depends on, so the controller/pill/tests are unchanged.
+/// never leaves the Mac. Defines and conforms to the `SpeechDictating` seam
+/// the app depends on, so the controller/pill/tests are unchanged.
 ///
-/// Conformance clause mirrors `SpeechDictationEngine`: `SpeechDictating`
-/// refines `Sendable`, so a `@MainActor` witness needs `@preconcurrency`
-/// (isolated conformance to a `SendableMetatype`-inheriting protocol is a hard
-/// error) plus `@unchecked Sendable` (all stored state is main-actor-confined,
-/// which the compiler can't derive for a plain conformance).
+/// Conformance clause mirrors the legacy `SpeechDictationEngine` this type
+/// replaced: `SpeechDictating` refines `Sendable`, so a `@MainActor` witness
+/// needs `@preconcurrency` (isolated conformance to a `SendableMetatype`-
+/// inheriting protocol is a hard error) plus `@unchecked Sendable` (all
+/// stored state is main-actor-confined, which the compiler can't derive for
+/// a plain conformance).
 @MainActor
 final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked Sendable {
     enum EngineError: Error {

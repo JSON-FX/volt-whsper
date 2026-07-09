@@ -176,13 +176,15 @@ final class DictationController: ObservableObject {
             return "Network error: \(m)"
         case CleanupError.apiError(let m):
             return "API error: \(m)"
-        case SpeechDictationEngine.EngineError.onDeviceUnavailable:
-            return "On-device speech recognition is unavailable on this Mac."
-        case SpeechDictationEngine.EngineError.recognizerUnavailable:
-            return "Speech recognizer is unavailable."
-        case SpeechDictationEngine.EngineError.dictationDisabled:
-            return "macOS Dictation is off. Enable it in System Settings → Keyboard → Dictation, then try again."
-        case SpeechDictationEngine.EngineError.recognitionFailed(let m):
+        case SpeechTranscriberEngine.EngineError.notAvailable:
+            return "On-device speech recognition isn't available on this Mac."
+        case SpeechTranscriberEngine.EngineError.notReady:
+            return "The speech model is still preparing — try again in a moment."
+        case SpeechTranscriberEngine.EngineError.localeUnsupported:
+            return "Speech recognition for this language isn't supported."
+        case SpeechTranscriberEngine.EngineError.modelDownloadFailed(let m):
+            return "The speech model couldn't be downloaded — check your connection and try again. (\(m))"
+        case SpeechTranscriberEngine.EngineError.recognitionFailed(let m):
             return "Speech recognition failed: \(m)"
         default:
             return "Something went wrong: \(error.localizedDescription)"
