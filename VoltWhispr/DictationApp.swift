@@ -19,8 +19,10 @@ struct DictationApp: App {
             keychain: keychain,
             availability: AppleIntelligenceAvailability(),
             pasteboard: SystemPasteboard(),
-            appleProvider: { AppleIntelligenceCleanupService() },
-            claudeProvider: { key, model in ClaudeCleanupService(apiKey: key, model: model) }
+            appleProvider: { vocabulary in AppleIntelligenceCleanupService(vocabulary: vocabulary) },
+            claudeProvider: { key, model, vocabulary in
+                ClaudeCleanupService(apiKey: key, model: model, vocabulary: vocabulary)
+            }
         )
         _settings = StateObject(wrappedValue: settings)
         _controller = StateObject(wrappedValue: controller)

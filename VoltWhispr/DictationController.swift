@@ -24,16 +24,16 @@ final class DictationController: ObservableObject {
     private let keychain: KeychainReading
     private let availability: AppleIntelligenceAvailabilityChecking
     private let pasteboard: PasteboardWriting
-    private let appleProvider: () -> CleanupProvider
-    private let claudeProvider: (_ apiKey: String, _ model: String) -> CleanupProvider
+    private let appleProvider: (_ vocabulary: [String]) -> CleanupProvider
+    private let claudeProvider: (_ apiKey: String, _ model: String, _ vocabulary: [String]) -> CleanupProvider
 
     init(engine: SpeechDictating,
          settings: AppSettings,
          keychain: KeychainReading,
          availability: AppleIntelligenceAvailabilityChecking,
          pasteboard: PasteboardWriting,
-         appleProvider: @escaping () -> CleanupProvider,
-         claudeProvider: @escaping (String, String) -> CleanupProvider) {
+         appleProvider: @escaping (_ vocabulary: [String]) -> CleanupProvider,
+         claudeProvider: @escaping (_ apiKey: String, _ model: String, _ vocabulary: [String]) -> CleanupProvider) {
         self.engine = engine
         self.settings = settings
         self.keychain = keychain
@@ -137,21 +137,21 @@ final class DictationController: ObservableObject {
             case .available:
                 do {
                     AppLog.trace("cleanup via Apple Intelligence")
-                    return try await appleProvider().clean(transcript)
+                    return try await appleProvider(settings.vocabularyTerms).clean(transcript)
                 } catch {
                     guard let key = keychain.readAPIKey(), !key.isEmpty else { throw error }
                     AppLog.trace("Apple cleanup failed (\(String(describing: error))); falling back to Claude")
-                    return try await claudeProvider(key, settings.claudeModelID).clean(transcript)
+                    return try await claudeProvider(key, settings.claudeModelID, settings.vocabularyTerms).clean(transcript)
                 }
             case .unavailable(let reason):
                 if let key = keychain.readAPIKey(), !key.isEmpty {
-                    return try await claudeProvider(key, settings.claudeModelID).clean(transcript)
+                    return try await claudeProvider(key, settings.claudeModelID, settings.vocabularyTerms).clean(transcript)
                 }
                 throw CleanupError.appleIntelligenceUnavailable(reason: reason)
             }
         case .claude:
             if let key = keychain.readAPIKey(), !key.isEmpty {
-                return try await claudeProvider(key, settings.claudeModelID).clean(transcript)
+                return try await claudeProvider(key, settings.claudeModelID, settings.vocabularyTerms).clean(transcript)
             }
             throw CleanupError.missingAPIKey
         }

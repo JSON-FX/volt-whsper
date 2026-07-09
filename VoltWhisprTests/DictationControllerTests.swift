@@ -20,8 +20,8 @@ final class DictationControllerTests: XCTestCase {
         DictationController(
             engine: speech, settings: settings, keychain: keychain,
             availability: availability, pasteboard: pasteboard,
-            appleProvider: { apple },
-            claudeProvider: { _, _ in claude }
+            appleProvider: { _ in apple },
+            claudeProvider: { _, _, _ in claude }
         )
     }
 
