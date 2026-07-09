@@ -26,6 +26,11 @@ struct AXAppContextReader: AppContextReading {
               allowlist.contains(bundleID) else { return nil }
         let appName = app.localizedName ?? bundleID
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        // Cap every AX call on this element tree so a momentarily unresponsive
+        // app (e.g. Xcode indexing, a beachballing app) can't block the
+        // synchronous cross-process IPC indefinitely; node/char caps only
+        // bound call count, not call duration.
+        AXUIElementSetMessagingTimeout(appElement, 0.25)
 
         let focused = Self.focusedText(appElement)
         let surrounding = Self.windowText(appElement, maxNodes: maxNodes, maxChars: budget * 2)
@@ -62,7 +67,7 @@ struct AXAppContextReader: AppContextReading {
             ?? ""
     }
 
-    /// Bounded breadth-limited walk of the focused window collecting static-text
+    /// Bounded depth-first walk of the focused window collecting static-text
     /// and text-area values — the visible thread/context.
     private static func windowText(_ app: AXUIElement, maxNodes: Int, maxChars: Int) -> String {
         guard let window = elementValue(app, kAXFocusedWindowAttribute as String)
@@ -76,7 +81,9 @@ struct AXAppContextReader: AppContextReading {
             if role == (kAXStaticTextRole as String) || role == (kAXTextAreaRole as String) {
                 if let t = stringValue(el, kAXValueAttribute as String) ?? stringValue(el, kAXTitleAttribute as String),
                    !t.isEmpty {
-                    out += t + "\n"
+                    let remaining = maxChars - out.count
+                    if remaining <= 0 { break }
+                    out += String(t.prefix(remaining)) + "\n"
                 }
             }
             stack.append(contentsOf: children(el))
