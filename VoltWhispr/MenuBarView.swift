@@ -14,6 +14,7 @@ struct MenuBarView: View {
     @State private var keySaved = false
     @State private var keyStatus: String?
     @State private var testingKey = false
+    @State private var inputDevices: [AudioInputDevice] = []
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -42,7 +43,10 @@ struct MenuBarView: View {
         .frame(width: 340)
         // Existence check only — does NOT read the secret, so it won't trigger
         // the Keychain "confidential information" prompt on every popover open.
-        .onAppear { keySaved = keychain.hasKey() }
+        .onAppear {
+            keySaved = keychain.hasKey()
+            inputDevices = AudioDeviceManager.inputDevices()
+        }
     }
 
     private var header: some View {
@@ -58,7 +62,7 @@ struct MenuBarView: View {
     @ViewBuilder private var settingsSection: some View {
         Picker("Microphone", selection: $settings.selectedInputDeviceUID) {
             Text("System Default (auto)").tag(String?.none)
-            ForEach(AudioDeviceManager.inputDevices()) { device in
+            ForEach(inputDevices) { device in
                 Text(device.name).tag(String?.some(device.uid))
             }
         }

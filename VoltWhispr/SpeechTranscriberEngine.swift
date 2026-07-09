@@ -146,9 +146,14 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         self.analyzer = analyzer
 
         let input = audioEngine.inputNode
-        if let uid = inputDeviceUID(), let deviceID = AudioDeviceManager.deviceID(forUID: uid) {
-            applyInputDevice(deviceID, to: input)
-        }
+        // CurrentDevice is sticky, so always set an explicit device — the user's
+        // pinned choice, or the live system default when "auto". Skipping the
+        // call would leave the unit pinned to a previously-selected device.
+        let targetInputDevice: AudioDeviceID? = {
+            if let uid = inputDeviceUID(), let id = AudioDeviceManager.deviceID(forUID: uid) { return id }
+            return AudioDeviceManager.defaultInputDeviceID()
+        }()
+        if let targetInputDevice { applyInputDevice(targetInputDevice, to: input) }
         let tapFormat = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
         // The tap runs on CoreAudio's render thread, so the block is @Sendable.
