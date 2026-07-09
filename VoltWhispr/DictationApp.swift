@@ -66,7 +66,7 @@ struct DictationApp: App {
                 .environmentObject(controller)
                 .environmentObject(settings)
         } label: {
-            Image(systemName: controller.isRecording ? "waveform.circle.fill" : "waveform.circle")
+            MenuBarLabel(controller: controller)
         }
         .menuBarExtraStyle(.window)
 
@@ -75,5 +75,18 @@ struct DictationApp: App {
                 .environmentObject(history)
         }
         .defaultSize(width: 720, height: 560)
+    }
+}
+
+/// The menu-bar icon. Extracted into a `View` (not left inline in the App body's
+/// `label:` closure) so the `@MainActor controller.isRecording` access happens
+/// inside a SwiftUI View body — statically main-actor and properly observed —
+/// rather than in a raw App-body closure, where Swift 6 inserts a dynamic
+/// `swift_task_isCurrentExecutor` check that crashes (EXC_BAD_ACCESS) when the
+/// App body re-evaluates (e.g. on any settings change, like selecting a mic).
+private struct MenuBarLabel: View {
+    @ObservedObject var controller: DictationController
+    var body: some View {
+        Image(systemName: controller.isRecording ? "waveform.circle.fill" : "waveform.circle")
     }
 }
