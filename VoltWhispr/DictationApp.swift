@@ -40,14 +40,12 @@ struct DictationApp: App {
         let c = controller
         if !isRunningTests {
             hotkeyManager.register(settings.hotkey)
-            AppLog.trace("launch: hotkey registered")
-            hotkeyManager.onHotkey = { AppLog.trace("onHotkey fired"); Task { @MainActor in await c.toggle() } }
+            hotkeyManager.onHotkey = { Task { @MainActor in await c.toggle() } }
             engine.audioLevelHandler = { level in Task { @MainActor in c.handleAudioLevel(level) } }
             recordingIndicator = RecordingIndicator(controller: controller)
             Task { try? await engine.prepare() }
             Task { @MainActor in
-                let ok = await c.requestPermissions()
-                AppLog.trace("launch: requestPermissions -> \(ok)")
+                _ = await c.requestPermissions()
             }
         } else {
             recordingIndicator = nil

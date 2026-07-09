@@ -16,12 +16,11 @@ protocol SpeechDictating: Sendable {
 /// never leaves the Mac. Defines and conforms to the `SpeechDictating` seam
 /// the app depends on, so the controller/pill/tests are unchanged.
 ///
-/// Conformance clause mirrors the legacy `SpeechDictationEngine` this type
-/// replaced: `SpeechDictating` refines `Sendable`, so a `@MainActor` witness
-/// needs `@preconcurrency` (isolated conformance to a `SendableMetatype`-
-/// inheriting protocol is a hard error) plus `@unchecked Sendable` (all
-/// stored state is main-actor-confined, which the compiler can't derive for
-/// a plain conformance).
+/// `SpeechDictating` refines `Sendable`, so a `@MainActor` witness needs
+/// `@preconcurrency` (isolated conformance to a `SendableMetatype`-inheriting
+/// protocol is a hard error) plus `@unchecked Sendable` (all stored state is
+/// main-actor-confined, which the compiler can't derive for a plain
+/// conformance).
 @MainActor
 final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked Sendable {
     enum EngineError: Error {
@@ -108,7 +107,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         catch { throw EngineError.modelDownloadFailed(String(describing: error)) }
         self.analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe])
         isPrepared = true
-        AppLog.trace("SpeechTranscriberEngine.prepare: format=\(String(describing: self.analyzerFormat))")
     }
 
     func startRecording() throws {
@@ -141,7 +139,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
 
         let input = audioEngine.inputNode
         let tapFormat = input.outputFormat(forBus: 0)
-        AppLog.trace("SpeechTranscriberEngine.start: tap sampleRate=\(tapFormat.sampleRate)")
         input.removeTap(onBus: 0)
         // The tap runs on CoreAudio's render thread, so the block is @Sendable.
         // `converter` (a non-Sendable class) is captured via nonisolated(unsafe);
@@ -177,7 +174,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
                     }
                 }
             } catch {
-                AppLog.trace("SpeechTranscriberEngine results error: \(String(describing: error))")
                 self?.recognitionError = error
             }
         }
@@ -194,7 +190,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
                 if !terms.isEmpty { try await analyzer.setContext(context) }
                 try await analyzer.start(inputSequence: stream)
             } catch {
-                AppLog.trace("SpeechTranscriberEngine analyzer start error: \(String(describing: error))")
                 self?.recognitionError = error
             }
         }
@@ -238,7 +233,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         let finalizeTask = Task { @MainActor [weak self] in
             do { try await self?.analyzer?.finalizeAndFinishThroughEndOfInput() }
             catch {
-                AppLog.trace("finalize error: \(String(describing: error))")
                 self?.recognitionError = error
             }
         }
@@ -257,19 +251,16 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         // outright, so surface it as a visible error instead of a silent "".
         let transcript = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         if transcript.isEmpty, let error = recognitionError {
-            AppLog.trace("SpeechTranscriberEngine.finish: throwing recognitionFailed \(String(describing: error))")
             throw EngineError.recognitionFailed(String(describing: error))
         }
-        AppLog.trace("SpeechTranscriberEngine.finish: len=\(transcript.count)")
         return transcript
     }
 }
 
 /// Normalized 0...1 loudness of a PCM buffer (RMS mapped from ~-50 dBFS...0).
 /// File-private here so the render-thread tap can compute levels without
-/// crossing into the engine's @MainActor isolation. The legacy engine has its
-/// own file-private copy until Task 6 deletes it — two file-private copies do
-/// not clash.
+/// crossing into the engine's @MainActor isolation. This duplicated the
+/// legacy engine's helper, which has since been removed.
 private func rmsLevel(_ buffer: AVAudioPCMBuffer) -> Float {
     guard let channel = buffer.floatChannelData?[0] else { return 0 }
     let count = Int(buffer.frameLength)

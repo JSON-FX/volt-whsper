@@ -57,7 +57,6 @@ final class DictationController: ObservableObject {
 
     /// Hotkey entry point: start recording if idle, otherwise stop + clean.
     func toggle() async {
-        AppLog.trace("toggle() entered; state=\(String(describing: self.state))")
         switch state {
         case .recording:
             await stopAndClean()
@@ -87,22 +86,18 @@ final class DictationController: ObservableObject {
     /// Stop recording and discard the transcript without cleanup (the pill's ✕).
     func cancelRecording() async {
         guard case .recording = state else { return }
-        AppLog.trace("cancelRecording()")
         _ = try? await engine.finishRecording()
         resetAudioLevels()
         state = .idle
     }
 
     private func startRecording() {
-        AppLog.trace("startRecording(): calling engine")
         resetAudioLevels()
         didAutoPaste = false
         do {
             try engine.startRecording()
             state = .recording
-            AppLog.trace("state -> recording")
         } catch {
-            AppLog.trace("startRecording threw: \(String(describing: error))")
             state = .error(message(for: error))
         }
     }
@@ -114,24 +109,19 @@ final class DictationController: ObservableObject {
         // `case .cleaning: break` guard in toggle(), instead of racing this
         // call into a second concurrent finishRecording() on the same engine.
         state = .cleaning
-        AppLog.trace("stopAndClean: awaiting finishRecording()")
         let transcript: String
         do {
             transcript = try await engine.finishRecording()
         } catch {
-            AppLog.trace("finishRecording threw: \(String(describing: error))")
             state = .error(message(for: error))
             return
         }
-        AppLog.trace("finishRecording returned; len=\(transcript.count) text=\"\(transcript)\"")
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            AppLog.trace("empty transcript -> idle")
             state = .idle
             return
         }
         do {
             let cleaned = try await cleanup(transcript)
-            AppLog.trace("clean() returned; len=\(cleaned.count) text=\"\(cleaned.prefix(80))\"")
             lastResult = cleaned
             pasteboard.write(cleaned)
             var pasted = false
@@ -139,14 +129,12 @@ final class DictationController: ObservableObject {
                 try? await Task.sleep(nanoseconds: 50_000_000)  // let the clipboard settle before ⌘V
                 paster.paste()
                 pasted = true
-                AppLog.trace("auto-pasted via ⌘V")
             }
             didAutoPaste = pasted
             history.add(cleaned)
             state = .done(preview: cleaned)
             scheduleReturnToIdle()
         } catch {
-            AppLog.trace("cleanup error: \(String(describing: error))")
             state = .error(message(for: error))
         }
     }
@@ -161,11 +149,9 @@ final class DictationController: ObservableObject {
             switch availability.check() {
             case .available:
                 do {
-                    AppLog.trace("cleanup via Apple Intelligence")
                     return try await appleProvider(settings.vocabularyTerms).clean(transcript)
                 } catch {
                     guard let key = keychain.readAPIKey(), !key.isEmpty else { throw error }
-                    AppLog.trace("Apple cleanup failed (\(String(describing: error))); falling back to Claude")
                     return try await claudeProvider(key, settings.claudeModelID, settings.vocabularyTerms).clean(transcript)
                 }
             case .unavailable(let reason):
