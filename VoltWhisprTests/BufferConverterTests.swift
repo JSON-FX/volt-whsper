@@ -19,10 +19,26 @@ final class BufferConverterTests: XCTestCase {
         XCTAssertGreaterThan(out.frameLength, 0)
     }
 
+    // Two converts on the SAME instance with the SAME target format: the second
+    // call takes the converter-reuse branch (BufferConverter.swift:16) rather
+    // than recreating the AVAudioConverter. Both must still succeed.
+    func testReusesConverterAcrossCalls() throws {
+        let target = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+        let converter = BufferConverter()
+        let first = try converter.convert(buffer(sampleRate: 48000, frames: 4800), to: target)
+        let second = try converter.convert(buffer(sampleRate: 48000, frames: 4800), to: target)
+        XCTAssertEqual(first.format.sampleRate, 16000)
+        XCTAssertEqual(second.format.sampleRate, 16000)
+        XCTAssertGreaterThan(first.frameLength, 0)
+        XCTAssertGreaterThan(second.frameLength, 0)
+    }
+
     func testPassthroughWhenFormatsMatch() throws {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
         let input = buffer(sampleRate: 16000, frames: 1600)
         let out = try BufferConverter().convert(input, to: fmt)
+        // Passthrough returns the SAME buffer untouched when formats already match.
+        XCTAssertTrue(out === input)
         XCTAssertEqual(out.frameLength, input.frameLength)
     }
 }

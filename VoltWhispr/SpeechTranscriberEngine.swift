@@ -32,7 +32,18 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
     private var analyzerFormat: AVAudioFormat?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
+    /// The analyzer-start Task, tracked (not fire-and-forget) so `finishRecording()`
+    /// can `await` it and guarantee analysis actually started before it finalizes.
+    /// Finalizing before `start(inputSequence:)` has run leaves `results`
+    /// non-terminating on a short utterance.
+    private var startTask: Task<Void, Never>?
     private var latestTranscript = ""
+    /// The current session's terminal recognition error, if any — set from the
+    /// results-loop `catch`, the analyzer-start `catch`, or a finalize failure.
+    /// When the session ends with an empty transcript AND this is set,
+    /// `finishRecording()` throws `recognitionFailed` instead of returning "",
+    /// honoring the `SpeechDictating` throw-on-total-failure contract.
+    private var recognitionError: Error?
 
     /// Emits a normalized 0...1 microphone input level for each captured audio
     /// buffer, called on the audio render thread. The composition root wires
@@ -77,6 +88,9 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
 
     func startRecording() throws {
         latestTranscript = ""
+        recognitionError = nil
+        startTask?.cancel()
+        startTask = nil
         guard let transcriber, let analyzerFormat else {
             // prepare() hasn't completed yet; kick it and fail this attempt clearly.
             Task { try? await prepare() }
@@ -134,16 +148,24 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
                 }
             } catch {
                 AppLog.trace("SpeechTranscriberEngine results error: \(String(describing: error))")
+                self?.recognitionError = error
             }
         }
 
-        // Apply vocabulary context, then start analysis.
-        Task {
+        // Apply vocabulary context, then start analysis. Tracked (not
+        // fire-and-forget) so `finishRecording()` can `await startTask?.value`
+        // before finalizing — otherwise a finalize-before-start race on a short
+        // utterance leaves `results` non-terminating. This Task inherits
+        // @MainActor, so `self?.recognitionError` is a serial main-actor write.
+        // `start(inputSequence:)` returns promptly (it kicks off analysis; it
+        // does not block until end-of-input), so awaiting the task is bounded.
+        startTask = Task { [weak self] in
             do {
                 if !terms.isEmpty { try await analyzer.setContext(context) }
                 try await analyzer.start(inputSequence: stream)
             } catch {
                 AppLog.trace("SpeechTranscriberEngine analyzer start error: \(String(describing: error))")
+                self?.recognitionError = error
             }
         }
     }
@@ -154,16 +176,47 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         inputContinuation?.finish()
         inputContinuation = nil
 
-        do { try await analyzer?.finalizeAndFinishThroughEndOfInput() }
-        catch { AppLog.trace("SpeechTranscriberEngine finalize error: \(String(describing: error))") }
+        // Fix 2 — make sure analysis actually started before finalizing. On a
+        // very short utterance, finalizing before `start(inputSequence:)` has run
+        // leaves `transcriber.results` non-terminating. `start` returns promptly,
+        // so this await is bounded (the Fix-1 timeout backstops any pathology).
+        await startTask?.value
+        startTask = nil
 
-        // Drain the finalized results after finalize so latestTranscript is
-        // complete before we read it.
-        await resultsTask?.value
+        // Fix 3 — capture a finalize failure (instead of swallowing it) so a
+        // session that produced no transcript can surface the error below.
+        do { try await analyzer?.finalizeAndFinishThroughEndOfInput() }
+        catch {
+            recognitionError = error
+            AppLog.trace("SpeechTranscriberEngine finalize error: \(String(describing: error))")
+        }
+
+        // Fix 1 — bounded drain. Race the results drain against a ~2s timeout so
+        // a non-terminating `results` stream can never freeze the app on stop
+        // (the legacy engine uses a ~1.5s fallback for the same reason).
+        // Whichever child finishes first wins; then cancel the underlying drain
+        // task AND the loser child so the group's scope-exit can't block. The
+        // group body inherits @MainActor (via #isolation); its child closures are
+        // @Sendable and capture only the Sendable `drain` handle — no data race.
+        let drain = resultsTask
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await drain?.value }
+            group.addTask { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+            _ = await group.next()
+            self.resultsTask?.cancel()
+            group.cancelAll()
+        }
         resultsTask = nil
         analyzer = nil
 
+        // Fix 3 — throw-on-total-failure contract (SpeechDictating): an empty
+        // transcript together with a captured error means recognition failed
+        // outright, so surface it as a visible error instead of a silent "".
         let transcript = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if transcript.isEmpty, let error = recognitionError {
+            AppLog.trace("SpeechTranscriberEngine.finish: throwing recognitionFailed \(String(describing: error))")
+            throw EngineError.recognitionFailed(String(describing: error))
+        }
         AppLog.trace("SpeechTranscriberEngine.finish: len=\(transcript.count)")
         return transcript
     }
