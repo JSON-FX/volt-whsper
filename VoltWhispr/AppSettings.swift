@@ -40,6 +40,7 @@ final class AppSettings: ObservableObject {
         static let hotkeyCode = "hotkeyKeyCode"
         static let hotkeyMods = "hotkeyModifiers"
         static let claudeModels = "claudeModels"
+        static let vocabulary = "customVocabulary"
     }
 
     @Published var engine: CleanupEngine {
@@ -63,6 +64,12 @@ final class AppSettings: ObservableObject {
             defaults.set(Int(hotkey.modifiers), forKey: Key.hotkeyMods)
         }
     }
+    @Published var customVocabularyRaw: String {
+        didSet { defaults.set(customVocabularyRaw, forKey: Key.vocabulary) }
+    }
+
+    /// Cleaned custom-vocabulary terms derived from `customVocabularyRaw`.
+    var vocabularyTerms: [String] { Vocabulary.terms(from: customVocabularyRaw) }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -76,6 +83,7 @@ final class AppSettings: ObservableObject {
         } else {
             self.claudeModels = ClaudeModel.all
         }
+        self.customVocabularyRaw = defaults.string(forKey: Key.vocabulary) ?? ""
         if defaults.object(forKey: Key.hotkeyCode) != nil {
             self.hotkey = HotkeyConfig(
                 keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),
