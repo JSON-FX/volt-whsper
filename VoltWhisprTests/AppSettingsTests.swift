@@ -49,6 +49,19 @@ final class AppSettingsTests: XCTestCase {
                        ["claude-fable-5", "claude-haiku-4-5", "claude-opus-4-8", "claude-sonnet-5"])
     }
 
+    func testSelectedInputDeviceUIDPersists() {
+        let d = makeDefaults()
+        let a = AppSettings(defaults: d)
+        XCTAssertNil(a.selectedInputDeviceUID)   // default: "System Default (auto)"
+
+        a.selectedInputDeviceUID = "AppleUSBAudioEngine:Some Vendor:Some Mic:12345"
+        XCTAssertEqual(AppSettings(defaults: d).selectedInputDeviceUID,
+                        "AppleUSBAudioEngine:Some Vendor:Some Mic:12345")
+
+        a.selectedInputDeviceUID = nil
+        XCTAssertNil(AppSettings(defaults: d).selectedInputDeviceUID)
+    }
+
     func testAppContextEnabledAndAllowlistPersist() {
         let d = UserDefaults(suiteName: "ac.\(UUID().uuidString)")!
         let s = AppSettings(defaults: d)

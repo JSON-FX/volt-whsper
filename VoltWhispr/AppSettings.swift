@@ -45,6 +45,7 @@ final class AppSettings: ObservableObject {
         static let cleanupStyle = "cleanupStyle"
         static let appContextEnabled = "appContextEnabled"
         static let appContextAllowlist = "appContextAllowlist"
+        static let inputDevice = "selectedInputDeviceUID"
     }
 
     @Published var engine: CleanupEngine {
@@ -89,6 +90,14 @@ final class AppSettings: ObservableObject {
     @Published var appContextAllowlist: Set<String> {
         didSet { defaults.set(Array(appContextAllowlist), forKey: Key.appContextAllowlist) }
     }
+    /// Core Audio input device UID to capture from; nil means "System Default
+    /// (auto)". Stores the device's stable UID rather than its AudioDeviceID,
+    /// since AudioDeviceIDs are reassigned on reconnect/reboot (see
+    /// `AudioDeviceManager`). `defaults.set(_:forKey:)` with a nil `String?`
+    /// removes the key, so this round-trips cleanly back to "system default".
+    @Published var selectedInputDeviceUID: String? {
+        didSet { defaults.set(selectedInputDeviceUID, forKey: Key.inputDevice) }
+    }
 
     /// Cleaned custom-vocabulary terms derived from `customVocabularyRaw`.
     var vocabularyTerms: [String] { Vocabulary.terms(from: customVocabularyRaw) }
@@ -112,6 +121,7 @@ final class AppSettings: ObservableObject {
             ? defaults.bool(forKey: Key.autoPaste) : true
         self.appContextEnabled = defaults.bool(forKey: Key.appContextEnabled)   // default false
         self.appContextAllowlist = Set(defaults.stringArray(forKey: Key.appContextAllowlist) ?? [])
+        self.selectedInputDeviceUID = defaults.string(forKey: Key.inputDevice)  // default nil
         if defaults.object(forKey: Key.hotkeyCode) != nil {
             self.hotkey = HotkeyConfig(
                 keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),

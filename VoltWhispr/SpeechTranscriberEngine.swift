@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import Speech
+import AudioToolbox
 
 protocol SpeechDictating: Sendable {
     func requestPermissions() async -> Bool
@@ -70,6 +71,13 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
     /// this to the controller to drive the live waveform pill.
     var audioLevelHandler: (@Sendable (Float) -> Void)?
 
+    /// Resolves the Core Audio input device UID to capture from, or nil for
+    /// the system default. The composition root wires this to
+    /// `AppSettings.selectedInputDeviceUID`. Read fresh at the top of every
+    /// `startRecording()` call (not cached) so a settings change takes effect
+    /// on the next dictation without restarting the app.
+    var inputDeviceUID: () -> String? = { nil }
+
     init(provisioner: SpeechModelProvisioner = SpeechModelProvisioner(),
          vocabulary: @escaping () -> [String] = { [] }) {
         self.provisioner = provisioner
@@ -138,6 +146,9 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         self.analyzer = analyzer
 
         let input = audioEngine.inputNode
+        if let uid = inputDeviceUID(), let deviceID = AudioDeviceManager.deviceID(forUID: uid) {
+            applyInputDevice(deviceID, to: input)
+        }
         let tapFormat = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
         // The tap runs on CoreAudio's render thread, so the block is @Sendable.
@@ -193,6 +204,25 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
                 self?.recognitionError = error
             }
         }
+    }
+
+    /// Best-effort redirect of the engine's input node to `deviceID`.
+    /// `AVAudioInputNode` doesn't expose the modern `AUAudioUnit` (that's only
+    /// on `AVAudioUnit` nodes inserted into the graph, e.g. effects) — the
+    /// built-in I/O node only exposes the legacy `AudioUnit` handle via
+    /// `audioUnit`, so this goes through `AudioUnitSetProperty` with the AUHAL
+    /// `kAudioOutputUnitProperty_CurrentDevice` selector. Never throws: any
+    /// failure (including a nil `audioUnit`) is swallowed and capture silently
+    /// continues on whatever the system default device is.
+    private func applyInputDevice(_ deviceID: AudioDeviceID, to input: AVAudioInputNode) {
+        guard let audioUnit = input.audioUnit else { return }
+        var deviceID = deviceID
+        _ = AudioUnitSetProperty(audioUnit,
+                                  kAudioOutputUnitProperty_CurrentDevice,
+                                  kAudioUnitScope_Global,
+                                  0,
+                                  &deviceID,
+                                  UInt32(MemoryLayout<AudioDeviceID>.size))
     }
 
     /// Resumes a continuation at most once. `@MainActor`-isolated (hence implicitly

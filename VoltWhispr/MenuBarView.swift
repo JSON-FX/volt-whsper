@@ -56,6 +56,13 @@ struct MenuBarView: View {
     }
 
     @ViewBuilder private var settingsSection: some View {
+        Picker("Microphone", selection: $settings.selectedInputDeviceUID) {
+            Text("System Default (auto)").tag(String?.none)
+            ForEach(AudioDeviceManager.inputDevices()) { device in
+                Text(device.name).tag(String?.some(device.uid))
+            }
+        }
+
         Picker("Cleanup engine", selection: $settings.engine) {
             Text("Apple Intelligence (on-device)").tag(CleanupEngine.appleIntelligence)
             Text("Claude API").tag(CleanupEngine.claude)

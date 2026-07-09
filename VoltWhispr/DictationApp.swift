@@ -16,6 +16,7 @@ struct DictationApp: App {
         let keychain = KeychainHelper.shared
         let history = HistoryStore()
         let engine = SpeechTranscriberEngine(vocabulary: { settings.vocabularyTerms })
+        engine.inputDeviceUID = { settings.selectedInputDeviceUID }
         let controller = DictationController(
             engine: engine,
             settings: settings,
