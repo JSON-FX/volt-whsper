@@ -43,6 +43,8 @@ final class AppSettings: ObservableObject {
         static let vocabulary = "customVocabulary"
         static let autoPaste = "autoPaste"
         static let cleanupStyle = "cleanupStyle"
+        static let appContextEnabled = "appContextEnabled"
+        static let appContextAllowlist = "appContextAllowlist"
     }
 
     @Published var engine: CleanupEngine {
@@ -81,6 +83,12 @@ final class AppSettings: ObservableObject {
     @Published var autoPaste: Bool {
         didSet { defaults.set(autoPaste, forKey: Key.autoPaste) }
     }
+    @Published var appContextEnabled: Bool {
+        didSet { defaults.set(appContextEnabled, forKey: Key.appContextEnabled) }
+    }
+    @Published var appContextAllowlist: Set<String> {
+        didSet { defaults.set(Array(appContextAllowlist), forKey: Key.appContextAllowlist) }
+    }
 
     /// Cleaned custom-vocabulary terms derived from `customVocabularyRaw`.
     var vocabularyTerms: [String] { Vocabulary.terms(from: customVocabularyRaw) }
@@ -102,6 +110,8 @@ final class AppSettings: ObservableObject {
         self.customVocabularyRaw = defaults.string(forKey: Key.vocabulary) ?? ""
         self.autoPaste = defaults.object(forKey: Key.autoPaste) != nil
             ? defaults.bool(forKey: Key.autoPaste) : true
+        self.appContextEnabled = defaults.bool(forKey: Key.appContextEnabled)   // default false
+        self.appContextAllowlist = Set(defaults.stringArray(forKey: Key.appContextAllowlist) ?? [])
         if defaults.object(forKey: Key.hotkeyCode) != nil {
             self.hotkey = HotkeyConfig(
                 keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),

@@ -48,4 +48,16 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(ClaudeModel.all.map(\.id).sorted(),
                        ["claude-fable-5", "claude-haiku-4-5", "claude-opus-4-8", "claude-sonnet-5"])
     }
+
+    func testAppContextEnabledAndAllowlistPersist() {
+        let d = UserDefaults(suiteName: "ac.\(UUID().uuidString)")!
+        let s = AppSettings(defaults: d)
+        XCTAssertFalse(s.appContextEnabled)                 // default off
+        XCTAssertTrue(s.appContextAllowlist.isEmpty)        // default empty
+        s.appContextEnabled = true
+        s.appContextAllowlist = ["com.tinyspeck.slackmacgap"]
+        let reloaded = AppSettings(defaults: d)
+        XCTAssertTrue(reloaded.appContextEnabled)
+        XCTAssertEqual(reloaded.appContextAllowlist, ["com.tinyspeck.slackmacgap"])
+    }
 }
