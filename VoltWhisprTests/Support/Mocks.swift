@@ -120,3 +120,13 @@ final class MockPasteboard: PasteboardWriting {
     private(set) var written: String?
     func write(_ string: String) { written = string }
 }
+
+// @unchecked Sendable: same rationale as MockPasteboard's siblings above —
+// MockPaster conforms to `KeystrokePasting: Sendable`, so the class must
+// satisfy Sendable despite its mutable tracking `var`s. Only ever touched
+// from @MainActor test methods.
+final class MockPaster: KeystrokePasting, @unchecked Sendable {
+    var isTrusted = false
+    private(set) var pasteCount = 0
+    func paste() { pasteCount += 1 }
+}

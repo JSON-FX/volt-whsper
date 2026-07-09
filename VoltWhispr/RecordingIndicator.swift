@@ -57,7 +57,7 @@ struct RecordingPillView: View {
         case .done:
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("Copied — press ⌘V to paste").font(.callout.weight(.medium))
+                Text(controller.didAutoPaste ? "Pasted ✓" : "Copied — press ⌘V to paste").font(.callout.weight(.medium))
                 Spacer(minLength: 0)
             }
         case .error(let message):

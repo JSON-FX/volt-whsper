@@ -15,11 +15,12 @@ final class DictationControllerTests: XCTestCase {
         // still convert implicitly to the existential.
         apple: any CleanupProvider = MockProvider(.success("apple-clean")),
         claude: MockProvider = MockProvider(.success("claude-clean")),
-        pasteboard: MockPasteboard = MockPasteboard()
+        pasteboard: MockPasteboard = MockPasteboard(),
+        paster: MockPaster = MockPaster()
     ) -> DictationController {
         DictationController(
             engine: speech, settings: settings, keychain: keychain,
-            availability: availability, pasteboard: pasteboard,
+            availability: availability, pasteboard: pasteboard, paster: paster,
             appleProvider: { _ in apple },
             claudeProvider: { _, _, _ in claude }
         )
@@ -140,5 +141,44 @@ final class DictationControllerTests: XCTestCase {
         blocking.release()
         await stopTask.value
         XCTAssertEqual(c.state, .done(preview: blocking.resultToReturn))
+    }
+
+    /// Auto-paste on + Accessibility granted: cleanup synthesizes a ⌘V paste
+    /// in addition to writing the clipboard, and `didAutoPaste` reflects it.
+    func testAutoPastePastesWhenEnabledAndTrusted() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "ap.\(UUID().uuidString)")!)
+        s.autoPaste = true
+        let paster = MockPaster()
+        paster.isTrusted = true
+        let c = makeController(settings: s, paster: paster)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(paster.pasteCount, 1)
+        XCTAssertTrue(c.didAutoPaste)
+    }
+
+    /// Auto-paste off: even with Accessibility granted, cleanup only writes
+    /// the clipboard — no synthesized keystroke.
+    func testAutoPasteSkippedWhenDisabled() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "ap.\(UUID().uuidString)")!)
+        s.autoPaste = false
+        let paster = MockPaster()
+        paster.isTrusted = true
+        let c = makeController(settings: s, paster: paster)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(paster.pasteCount, 0)
+        XCTAssertFalse(c.didAutoPaste)
+    }
+
+    /// Auto-paste on but Accessibility not granted: must not attempt the
+    /// keystroke (it would silently no-op at best) — clipboard-only fallback.
+    func testAutoPasteSkippedWhenNotTrusted() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "ap.\(UUID().uuidString)")!)
+        s.autoPaste = true
+        let paster = MockPaster()
+        paster.isTrusted = false
+        let c = makeController(settings: s, paster: paster)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(paster.pasteCount, 0)
+        XCTAssertFalse(c.didAutoPaste)
     }
 }

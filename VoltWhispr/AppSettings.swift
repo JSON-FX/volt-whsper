@@ -41,6 +41,7 @@ final class AppSettings: ObservableObject {
         static let hotkeyMods = "hotkeyModifiers"
         static let claudeModels = "claudeModels"
         static let vocabulary = "customVocabulary"
+        static let autoPaste = "autoPaste"
     }
 
     @Published var engine: CleanupEngine {
@@ -67,6 +68,12 @@ final class AppSettings: ObservableObject {
     @Published var customVocabularyRaw: String {
         didSet { defaults.set(customVocabularyRaw, forKey: Key.vocabulary) }
     }
+    /// Whether cleaned text is auto-pasted (⌘V) into the frontmost app after
+    /// cleanup, in addition to being copied to the clipboard. Defaults to on;
+    /// requires Accessibility permission to actually paste (see `AutoPaster`).
+    @Published var autoPaste: Bool {
+        didSet { defaults.set(autoPaste, forKey: Key.autoPaste) }
+    }
 
     /// Cleaned custom-vocabulary terms derived from `customVocabularyRaw`.
     var vocabularyTerms: [String] { Vocabulary.terms(from: customVocabularyRaw) }
@@ -84,6 +91,8 @@ final class AppSettings: ObservableObject {
             self.claudeModels = ClaudeModel.all
         }
         self.customVocabularyRaw = defaults.string(forKey: Key.vocabulary) ?? ""
+        self.autoPaste = defaults.object(forKey: Key.autoPaste) != nil
+            ? defaults.bool(forKey: Key.autoPaste) : true
         if defaults.object(forKey: Key.hotkeyCode) != nil {
             self.hotkey = HotkeyConfig(
                 keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),

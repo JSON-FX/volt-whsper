@@ -1,5 +1,6 @@
 import SwiftUI
 import Carbon.HIToolbox
+import ApplicationServices
 
 struct MenuBarView: View {
     @EnvironmentObject var controller: DictationController
@@ -87,6 +88,18 @@ struct MenuBarView: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
             Text("One per line — e.g. country codes, product names, jargon. Improves recognition of your terms.")
                 .font(.caption2).foregroundStyle(.tertiary)
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Auto-paste to the active app", isOn: $settings.autoPaste)
+            if settings.autoPaste && !AXIsProcessTrusted() {
+                Text("Needs Accessibility permission to paste")
+                    .font(.caption2).foregroundStyle(.secondary)
+                Button("Grant Accessibility…") {
+                    requestAccessibilityPrompt()
+                    openAccessibilitySettings()
+                }
+            }
         }
 
         HStack {

@@ -19,6 +19,7 @@ struct DictationApp: App {
             keychain: keychain,
             availability: AppleIntelligenceAvailability(),
             pasteboard: SystemPasteboard(),
+            paster: SystemPaster(),
             appleProvider: { vocabulary in AppleIntelligenceCleanupService(vocabulary: vocabulary) },
             claudeProvider: { key, model, vocabulary in
                 ClaudeCleanupService(apiKey: key, model: model, vocabulary: vocabulary)

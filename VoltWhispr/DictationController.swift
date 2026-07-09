@@ -12,6 +12,10 @@ final class DictationController: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var lastResult: String = ""
+    /// Whether the most recent successful cleanup was auto-pasted (⌘V) into
+    /// the frontmost app, vs. only copied to the clipboard (auto-paste off,
+    /// or Accessibility permission not granted).
+    @Published private(set) var didAutoPaste = false
 
     /// Rolling window of recent normalized 0...1 mic levels (oldest → newest),
     /// driving the live waveform shown while recording.
@@ -24,6 +28,7 @@ final class DictationController: ObservableObject {
     private let keychain: KeychainReading
     private let availability: AppleIntelligenceAvailabilityChecking
     private let pasteboard: PasteboardWriting
+    private let paster: KeystrokePasting
     private let appleProvider: (_ vocabulary: [String]) -> CleanupProvider
     private let claudeProvider: (_ apiKey: String, _ model: String, _ vocabulary: [String]) -> CleanupProvider
 
@@ -32,6 +37,7 @@ final class DictationController: ObservableObject {
          keychain: KeychainReading,
          availability: AppleIntelligenceAvailabilityChecking,
          pasteboard: PasteboardWriting,
+         paster: KeystrokePasting,
          appleProvider: @escaping (_ vocabulary: [String]) -> CleanupProvider,
          claudeProvider: @escaping (_ apiKey: String, _ model: String, _ vocabulary: [String]) -> CleanupProvider) {
         self.engine = engine
@@ -39,6 +45,7 @@ final class DictationController: ObservableObject {
         self.keychain = keychain
         self.availability = availability
         self.pasteboard = pasteboard
+        self.paster = paster
         self.appleProvider = appleProvider
         self.claudeProvider = claudeProvider
     }
@@ -86,6 +93,7 @@ final class DictationController: ObservableObject {
     private func startRecording() {
         AppLog.trace("startRecording(): calling engine")
         resetAudioLevels()
+        didAutoPaste = false
         do {
             try engine.startRecording()
             state = .recording
@@ -123,6 +131,14 @@ final class DictationController: ObservableObject {
             AppLog.trace("clean() returned; len=\(cleaned.count) text=\"\(cleaned.prefix(80))\"")
             lastResult = cleaned
             pasteboard.write(cleaned)
+            var pasted = false
+            if settings.autoPaste, paster.isTrusted {
+                try? await Task.sleep(nanoseconds: 50_000_000)  // let the clipboard settle before ⌘V
+                paster.paste()
+                pasted = true
+                AppLog.trace("auto-pasted via ⌘V")
+            }
+            didAutoPaste = pasted
             state = .done(preview: cleaned)
             scheduleReturnToIdle()
         } catch {
