@@ -44,6 +44,10 @@ final class MicLevelMonitor: ObservableObject {
         // THAT device instead of the previous/default one.
         engine.prepare()
         let format = input.outputFormat(forBus: 0)
+        // A zero/invalid format (mid-switch, or a device that isn't feeding
+        // audio) makes installTap throw an NSException that crashes the app.
+        // Bail to level 0 instead of installing an invalid tap.
+        guard format.channelCount > 0, format.sampleRate > 0 else { level = 0; return }
         input.removeTap(onBus: 0)
 
         // Render-thread callback, so the block is @Sendable. `handler` is
