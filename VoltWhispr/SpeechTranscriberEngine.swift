@@ -1,0 +1,187 @@
+import Foundation
+import AVFoundation
+import Speech
+
+/// On-device dictation via macOS 26 SpeechAnalyzer/SpeechTranscriber. Audio
+/// never leaves the Mac. Conforms to the same `SpeechDictating` seam the app
+/// already depends on, so the controller/pill/tests are unchanged.
+///
+/// Conformance clause mirrors `SpeechDictationEngine`: `SpeechDictating`
+/// refines `Sendable`, so a `@MainActor` witness needs `@preconcurrency`
+/// (isolated conformance to a `SendableMetatype`-inheriting protocol is a hard
+/// error) plus `@unchecked Sendable` (all stored state is main-actor-confined,
+/// which the compiler can't derive for a plain conformance).
+@MainActor
+final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked Sendable {
+    enum EngineError: Error {
+        case notAvailable
+        case notReady
+        case localeUnsupported
+        case modelDownloadFailed(String)
+        case recognitionFailed(String)
+    }
+
+    private let audioEngine = AVAudioEngine()
+    private let locale = Locale(identifier: "en-US")
+    private let provisioner: SpeechModelProvisioner
+    private let vocabulary: () -> [String]
+    private let converter = BufferConverter()
+
+    private var transcriber: SpeechTranscriber?
+    private var analyzer: SpeechAnalyzer?
+    private var analyzerFormat: AVAudioFormat?
+    private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var resultsTask: Task<Void, Never>?
+    private var latestTranscript = ""
+
+    /// Emits a normalized 0...1 microphone input level for each captured audio
+    /// buffer, called on the audio render thread. The composition root wires
+    /// this to the controller to drive the live waveform pill.
+    var audioLevelHandler: (@Sendable (Float) -> Void)?
+
+    init(provisioner: SpeechModelProvisioner = SpeechModelProvisioner(),
+         vocabulary: @escaping () -> [String] = { [] }) {
+        self.provisioner = provisioner
+        self.vocabulary = vocabulary
+    }
+
+    func requestPermissions() async -> Bool {
+        // Completion handlers fire on a framework background queue, so they must
+        // be @Sendable — inside this @MainActor type a plain closure inherits
+        // main-actor isolation and Swift 6's runtime check traps when called
+        // off-main. Resuming a CheckedContinuation is safe from any thread.
+        let speech = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { @Sendable s in c.resume(returning: s) }
+        }
+        guard speech == .authorized else { return false }
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            AVCaptureDevice.requestAccess(for: .audio) { @Sendable g in c.resume(returning: g) }
+        }
+    }
+
+    /// Provision the model and cache the analyzer format. Call once at launch
+    /// (from the composition root) so the first `startRecording()` is fast.
+    func prepare() async throws {
+        guard SpeechTranscriber.isAvailable else { throw EngineError.notAvailable }
+        let supported = await SpeechTranscriber.supportedLocales
+        guard supported.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
+            throw EngineError.localeUnsupported
+        }
+        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        do { try await provisioner.ensureInstalled(for: [transcriber]) }
+        catch { throw EngineError.modelDownloadFailed(String(describing: error)) }
+        self.transcriber = transcriber
+        self.analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        AppLog.trace("SpeechTranscriberEngine.prepare: format=\(String(describing: self.analyzerFormat))")
+    }
+
+    func startRecording() throws {
+        latestTranscript = ""
+        guard let transcriber, let analyzerFormat else {
+            // prepare() hasn't completed yet; kick it and fail this attempt clearly.
+            Task { try? await prepare() }
+            throw EngineError.notReady
+        }
+
+        // Vocabulary → contextual strings.
+        let context = AnalysisContext()
+        let terms = vocabulary()
+        if !terms.isEmpty { context.contextualStrings = [.general: terms] }
+
+        // Audio → AnalyzerInput stream.
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        self.inputContinuation = continuation
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        self.analyzer = analyzer
+
+        let input = audioEngine.inputNode
+        let tapFormat = input.outputFormat(forBus: 0)
+        AppLog.trace("SpeechTranscriberEngine.start: tap sampleRate=\(tapFormat.sampleRate)")
+        input.removeTap(onBus: 0)
+        // The tap runs on CoreAudio's render thread, so the block is @Sendable.
+        // `converter` (a non-Sendable class) is captured via nonisolated(unsafe);
+        // CoreAudio serializes tap callbacks per bus, so the single-threaded
+        // access is safe. `outFormat` is an AVAudioFormat (NS_SWIFT_SENDABLE) so
+        // it captures without ceremony.
+        nonisolated(unsafe) let converter = self.converter
+        let cont = continuation
+        let outFormat = analyzerFormat
+        let levelHandler = audioLevelHandler
+        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { @Sendable buffer, _ in
+            levelHandler?(rmsLevel(buffer))
+            if let converted = try? converter.convert(buffer, to: outFormat) {
+                cont.yield(AnalyzerInput(buffer: converted))
+            }
+        }
+        audioEngine.prepare()
+        try audioEngine.start()
+
+        // Consume results. This Task inherits @MainActor; state mutation is
+        // hopped through MainActor.run so it reads clearly regardless.
+        let t = transcriber
+        resultsTask = Task { [weak self] in
+            do {
+                for try await result in t.results {
+                    let text = String(result.text.characters)
+                    let isFinal = result.isFinal
+                    await MainActor.run {
+                        guard let self else { return }
+                        if isFinal {
+                            self.latestTranscript += (self.latestTranscript.isEmpty ? "" : " ") + text
+                        }
+                    }
+                }
+            } catch {
+                AppLog.trace("SpeechTranscriberEngine results error: \(String(describing: error))")
+            }
+        }
+
+        // Apply vocabulary context, then start analysis.
+        Task {
+            do {
+                if !terms.isEmpty { try await analyzer.setContext(context) }
+                try await analyzer.start(inputSequence: stream)
+            } catch {
+                AppLog.trace("SpeechTranscriberEngine analyzer start error: \(String(describing: error))")
+            }
+        }
+    }
+
+    func finishRecording() async throws -> String {
+        if audioEngine.isRunning { audioEngine.stop() }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        inputContinuation?.finish()
+        inputContinuation = nil
+
+        do { try await analyzer?.finalizeAndFinishThroughEndOfInput() }
+        catch { AppLog.trace("SpeechTranscriberEngine finalize error: \(String(describing: error))") }
+
+        // Drain the finalized results after finalize so latestTranscript is
+        // complete before we read it.
+        await resultsTask?.value
+        resultsTask = nil
+        analyzer = nil
+
+        let transcript = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        AppLog.trace("SpeechTranscriberEngine.finish: len=\(transcript.count)")
+        return transcript
+    }
+}
+
+/// Normalized 0...1 loudness of a PCM buffer (RMS mapped from ~-50 dBFS...0).
+/// File-private here so the render-thread tap can compute levels without
+/// crossing into the engine's @MainActor isolation. The legacy engine has its
+/// own file-private copy until Task 6 deletes it — two file-private copies do
+/// not clash.
+private func rmsLevel(_ buffer: AVAudioPCMBuffer) -> Float {
+    guard let channel = buffer.floatChannelData?[0] else { return 0 }
+    let count = Int(buffer.frameLength)
+    guard count > 0 else { return 0 }
+    var sumSquares: Float = 0
+    for i in 0..<count { sumSquares += channel[i] * channel[i] }
+    let rms = (sumSquares / Float(count)).squareRoot()
+    let db = 20 * log10f(max(rms, 1e-7))
+    let clamped = min(0, max(-50, db))
+    return (clamped + 50) / 50
+}

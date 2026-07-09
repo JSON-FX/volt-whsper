@@ -3,7 +3,11 @@ import Speech
 @testable import VoltWhispr
 
 final class SpeechModelProvisionerTests: XCTestCase {
-    final class MockInventory: SpeechAssetInventory {
+    // @unchecked Sendable: the seam protocols now refine Sendable (so the
+    // production provisioner can cross actor boundaries). These mocks hold
+    // mutable state but are only ever touched serially within a single async
+    // test, so unchecked conformance is safe.
+    final class MockInventory: SpeechAssetInventory, @unchecked Sendable {
         var statusToReturn: AssetInventory.Status
         var installer: MockInstaller?
         init(_ s: AssetInventory.Status, installer: MockInstaller? = nil) {
@@ -12,7 +16,7 @@ final class SpeechModelProvisionerTests: XCTestCase {
         func status(for modules: [any SpeechModule]) async -> AssetInventory.Status { statusToReturn }
         func installationRequest(for modules: [any SpeechModule]) async throws -> SpeechAssetInstalling? { installer }
     }
-    final class MockInstaller: SpeechAssetInstalling {
+    final class MockInstaller: SpeechAssetInstalling, @unchecked Sendable {
         private(set) var installed = false
         var error: Error?
         func downloadAndInstall() async throws { if let error { throw error }; installed = true }

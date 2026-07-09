@@ -7,12 +7,16 @@ enum ProvisionError: Error, Equatable {
 }
 
 /// Seam over `AssetInventory` so provisioning policy is unit-testable.
-protocol SpeechAssetInventory {
+/// `Sendable` so `SpeechModelProvisioner` can be held as `@MainActor` state and
+/// its `ensureInstalled` awaited across the actor boundary (Task 4's engine).
+/// Production conformers (`SystemSpeechAssetInventory`, `AssetInstallationRequest`)
+/// are already `Sendable`.
+protocol SpeechAssetInventory: Sendable {
     func status(for modules: [any SpeechModule]) async -> AssetInventory.Status
     func installationRequest(for modules: [any SpeechModule]) async throws -> SpeechAssetInstalling?
 }
 
-protocol SpeechAssetInstalling {
+protocol SpeechAssetInstalling: Sendable {
     func downloadAndInstall() async throws
 }
 
