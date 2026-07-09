@@ -22,3 +22,5 @@ VoltWhispr.xcodeproj/
 # Secrets — never commit an API key
 *.key
 Secrets.*
+.env
+.env.*
