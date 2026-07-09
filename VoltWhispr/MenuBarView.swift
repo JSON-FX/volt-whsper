@@ -64,6 +64,29 @@ struct MenuBarView: View {
             ForEach(CleanupStyle.allCases) { Text($0.displayName).tag($0) }
         }
 
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("App-aware context", isOn: $settings.appContextEnabled)
+            if settings.appContextEnabled {
+                Text("Reads the front app's on-screen text to match names/spellings & tone. On the Claude engine this text is sent to the cloud with your dictation.")
+                    .font(.caption2).foregroundStyle(.tertiary)
+                Button("Allow context from the current app") {
+                    if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier {
+                        settings.appContextAllowlist.insert(id)
+                    }
+                }
+                ForEach(Array(settings.appContextAllowlist).sorted(), id: \.self) { id in
+                    HStack {
+                        Text(id).font(.caption).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button {
+                            settings.appContextAllowlist.remove(id)
+                        } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+
         Picker("Claude model", selection: $settings.claudeModelID) {
             ForEach(settings.claudeModels) { model in Text(model.displayName).tag(model.id) }
         }
