@@ -47,6 +47,24 @@ enum AudioDeviceManager {
         return id
     }
 
+    /// The device's actual native input sample rate, queried directly from
+    /// CoreAudio. `AVAudioEngine.inputNode.outputFormat(forBus:)`, read right
+    /// after redirecting the input unit to a device via
+    /// `kAudioOutputUnitProperty_CurrentDevice`, can report a stale snapshot
+    /// (observed: 44100 Hz for every device tried) that doesn't match the
+    /// device's real hardware rate — `AVAudioNode.installTapOnBus` then throws
+    /// "format.sampleRate == inputHWFormat.sampleRate" is false. Querying
+    /// `kAudioDevicePropertyNominalSampleRate` directly is authoritative.
+    static func nominalSampleRate(for deviceID: AudioDeviceID) -> Double? {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                              mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var rate: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &rate) == noErr, rate > 0 else { return nil }
+        return rate
+    }
+
     private static func deviceHasInput(_ id: AudioDeviceID) -> Bool {
         var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
                                               mScope: kAudioObjectPropertyScopeInput,

@@ -171,7 +171,25 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         // mismatched format silently delivers zero buffers — the "no mic sound,
         // waveform flat" symptom.
         audioEngine.prepare()
-        let tapFormat = input.outputFormat(forBus: 0)
+        let rawTapFormat = input.outputFormat(forBus: 0)
+        // The engine's post-prepare() format is a snapshot that can be STALE
+        // after a device redirect (observed: 44100 Hz reported for every
+        // device regardless of its real rate). installTap validates the passed
+        // format against the true hardware format and throws an Objective-C
+        // NSException ("format.sampleRate == inputHWFormat.sampleRate") on
+        // mismatch — so rebuild the format from the device's authoritative
+        // nominal rate, queried straight from CoreAudio.
+        var tapFormat = rawTapFormat
+        if let targetInputDevice,
+           let nativeRate = AudioDeviceManager.nominalSampleRate(for: targetInputDevice),
+           nativeRate != rawTapFormat.sampleRate,
+           let corrected = AVAudioFormat(commonFormat: rawTapFormat.commonFormat, sampleRate: nativeRate,
+                                         channels: rawTapFormat.channelCount, interleaved: rawTapFormat.isInterleaved) {
+            tapFormat = corrected
+        }
+        guard tapFormat.channelCount > 0, tapFormat.sampleRate > 0 else {
+            throw EngineError.recognitionFailed("input device reports no usable format")
+        }
         input.removeTap(onBus: 0)
         // The tap runs on CoreAudio's render thread, so the block is @Sendable.
         // `converter` (a non-Sendable class) is captured via nonisolated(unsafe);
@@ -182,13 +200,35 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         let cont = continuation
         let outFormat = analyzerFormat
         let levelHandler = audioLevelHandler
-        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { @Sendable buffer, _ in
-            levelHandler?(rmsLevel(buffer))
-            if let converted = try? converter.convert(buffer, to: outFormat) {
-                cont.yield(AnalyzerInput(buffer: converted))
+        // installTap can throw an Objective-C NSException (device-specific
+        // preconditions AVFoundation doesn't document). Swift can't catch
+        // those — and here it's worse than a clean crash: startRecording()
+        // runs inside a Swift concurrency Task (hotkey → toggle), and an
+        // NSException unwinding through async frames corrupts the concurrency
+        // runtime, killing the app moments LATER in an unrelated isolation
+        // check (observed: delayed EXC_BAD_ACCESS in the SwiftUI App body).
+        // TryCatch (ObjC @try/@catch bridge) converts it into a thrown
+        // EngineError the controller surfaces as a visible error state.
+        nonisolated(unsafe) let tapInput = input
+        nonisolated(unsafe) let tapEngine = audioEngine
+        var startError: Error?
+        let exceptionReason = TryCatch.runCatchingException {
+            tapInput.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { @Sendable buffer, _ in
+                levelHandler?(rmsLevel(buffer))
+                if let converted = try? converter.convert(buffer, to: outFormat) {
+                    cont.yield(AnalyzerInput(buffer: converted))
+                }
             }
+            do { try tapEngine.start() }
+            catch { startError = error }
         }
-        try audioEngine.start()
+        if let exceptionReason {
+            input.removeTap(onBus: 0)
+            inputContinuation?.finish()
+            inputContinuation = nil
+            throw EngineError.recognitionFailed("audio capture setup failed: \(exceptionReason)")
+        }
+        if let startError { throw startError }
 
         // Consume results. This Task inherits @MainActor; state mutation is
         // hopped through MainActor.run so it reads clearly regardless.

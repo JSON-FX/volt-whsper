@@ -8,12 +8,6 @@ import AudioToolbox
 /// only runs during dictation) — this exists purely to drive a live meter, and
 /// is started/stopped with the popover's lifecycle. Degrades to level 0 on any
 /// failure; never throws or crashes.
-///
-/// Mirrors `SpeechTranscriberEngine.startRecording()`'s proven capture
-/// sequence exactly (fresh engine → resolve/set device → `prepare()` →
-/// read format → install tap → `start()`): that ordering is what makes a
-/// switched input device actually capture instead of silently yielding
-/// zero buffers, so it must not be reordered here either.
 @MainActor
 final class MicLevelMonitor: ObservableObject {
     @Published private(set) var level: Float = 0
@@ -26,9 +20,9 @@ final class MicLevelMonitor: ObservableObject {
     func start(deviceUID: String?) {
         stop()
 
-        // Fresh AVAudioEngine every call — see the type doc comment: the input
-        // unit's capture device can only be changed while the unit is
-        // uninitialized, and it stays initialized after first use.
+        // Fresh AVAudioEngine every call — the input unit's capture device can
+        // only be changed while the unit is uninitialized, and it stays
+        // initialized after first use.
         let engine = AVAudioEngine()
         let input = engine.inputNode
 
@@ -38,35 +32,37 @@ final class MicLevelMonitor: ObservableObject {
         }()
         if let deviceID { setDevice(deviceID, on: input) }
 
-        // prepare() AFTER setting the device — same ordering as
-        // SpeechTranscriberEngine.startRecording(): this initializes the input
-        // unit against the selected device, so the format read below reflects
-        // THAT device instead of the previous/default one.
+        // prepare() AFTER setting the device so the input unit is initialized
+        // against the selected device.
         engine.prepare()
-        let format = input.outputFormat(forBus: 0)
-        // A zero/invalid format is one known way installTap can throw; this
-        // guard avoids the obviously-doomed attempt, but it is NOT sufficient
-        // on its own — see the TryCatch wrap below for why.
-        guard format.channelCount > 0, format.sampleRate > 0 else { level = 0; return }
+        let rawFormat = input.outputFormat(forBus: 0)
+        guard rawFormat.channelCount > 0, rawFormat.sampleRate > 0 else { level = 0; return }
+
+        // The engine's post-prepare() format is a snapshot that can be STALE
+        // after a device redirect (observed: 44100 Hz reported for every device
+        // regardless of its real rate), which makes installTap throw an
+        // NSException ("format.sampleRate == inputHWFormat.sampleRate"). Rebuild
+        // the format from the device's authoritative native rate, queried
+        // straight from CoreAudio, so it matches what installTap validates.
+        var format = rawFormat
+        if let deviceID, let nativeRate = AudioDeviceManager.nominalSampleRate(for: deviceID),
+           nativeRate != rawFormat.sampleRate,
+           let corrected = AVAudioFormat(commonFormat: rawFormat.commonFormat, sampleRate: nativeRate,
+                                         channels: rawFormat.channelCount, interleaved: rawFormat.isInterleaved) {
+            format = corrected
+        }
         input.removeTap(onBus: 0)
 
-        // Render-thread callback, so the block is @Sendable. `handler` is
-        // itself a @Sendable closure (captured, not the tap's own body), and
-        // it hops back to the main actor before touching `self` — mirrors the
-        // `audioLevelHandler` plumbing in SpeechTranscriberEngine/DictationApp.
+        // Render-thread callback, so the block is @Sendable. `handler` hops back
+        // to the main actor before touching `self`.
         let handler: @Sendable (Float) -> Void = { [weak self] lvl in
             Task { @MainActor in self?.apply(lvl) }
         }
 
-        // installTap (and, in principle, prepare/start) can throw an
-        // Objective-C NSException for undocumented, device-specific
-        // preconditions — confirmed via a real crash report's Application
-        // Specific Information: AVAudioNode.installTapOnBus threw from
-        // inside this exact call, past the format guard above. Swift's
-        // do/catch cannot catch NSException, so any such condition would
-        // otherwise crash the whole app. TryCatch (a small ObjC @try/@catch
-        // bridge) makes it recoverable: this device just can't be monitored,
-        // so the meter stays at 0 instead of taking the app down.
+        // installTap can throw an Objective-C NSException for undocumented,
+        // device-specific preconditions, which Swift's do/catch cannot catch.
+        // TryCatch (an ObjC @try/@catch bridge) makes it recoverable: a device
+        // that can't be tapped just leaves the meter at 0 instead of crashing.
         var startError: Error?
         let exceptionReason = TryCatch.runCatchingException {
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
@@ -75,7 +71,6 @@ final class MicLevelMonitor: ObservableObject {
             do { try engine.start() }
             catch { startError = error }
         }
-
         guard exceptionReason == nil, startError == nil else {
             input.removeTap(onBus: 0)
             audioEngine = nil
@@ -100,10 +95,9 @@ final class MicLevelMonitor: ObservableObject {
         level = max(raw, level * 0.85)
     }
 
-    /// Best-effort redirect of the engine's input node to `deviceID`. Mirrors
-    /// `SpeechTranscriberEngine.applyInputDevice`: never throws — any failure
-    /// (including a nil `audioUnit`) is swallowed and monitoring silently
-    /// continues on whatever the system default device is.
+    /// Best-effort redirect of the engine's input node to `deviceID`. Never
+    /// throws — any failure (including a nil `audioUnit`) is swallowed and
+    /// monitoring silently continues on whatever the system default device is.
     private func setDevice(_ deviceID: AudioDeviceID, on input: AVAudioInputNode) {
         guard let audioUnit = input.audioUnit else { return }
         var deviceID = deviceID
@@ -119,8 +113,6 @@ final class MicLevelMonitor: ObservableObject {
 /// Normalized 0...1 loudness of a PCM buffer (RMS mapped from ~-50 dBFS...0).
 /// A free function (not a method) so it can be called from the @Sendable
 /// render-thread tap without crossing into the monitor's @MainActor isolation.
-/// Duplicates `SpeechTranscriberEngine`'s private `rmsLevel` — kept separate
-/// since the two files are independent capture paths.
 private func micRMSLevel(_ buffer: AVAudioPCMBuffer) -> Float {
     guard let channel = buffer.floatChannelData?[0] else { return 0 }
     let count = Int(buffer.frameLength)

@@ -62,31 +62,55 @@ struct DictationApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
-                .environmentObject(controller)
-                .environmentObject(settings)
+            MenuBarPopoverContent(controller: controller, settings: settings, keychain: keychain,
+                                  hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
         } label: {
             MenuBarLabel(controller: controller)
         }
         .menuBarExtraStyle(.window)
 
         Window("Volt Whispr", id: "dashboard") {
-            DashboardView()
-                .environmentObject(history)
+            DashboardWindowContent(history: history)
         }
         .defaultSize(width: 720, height: 560)
     }
 }
 
-/// The menu-bar icon. Extracted into a `View` (not left inline in the App body's
-/// `label:` closure) so the `@MainActor controller.isRecording` access happens
-/// inside a SwiftUI View body — statically main-actor and properly observed —
-/// rather than in a raw App-body closure, where Swift 6 inserts a dynamic
-/// `swift_task_isCurrentExecutor` check that crashes (EXC_BAD_ACCESS) when the
-/// App body re-evaluates (e.g. on any settings change, like selecting a mic).
+// Each Scene-builder closure below is a bare call into a small `View` struct
+// rather than inline view logic. (Historical note: crashes once blamed on
+// these closures were actually delayed fallout from an NSException thrown by
+// AVAudioNode.installTapOnBus unwinding through Swift-concurrency frames —
+// fixed at the source in SpeechTranscriberEngine/MicLevelMonitor via the
+// TryCatch bridge. The extraction is kept because it's tidier and keeps
+// observed-state reads inside proper View bodies.)
+
+/// The menu-bar icon.
 private struct MenuBarLabel: View {
     @ObservedObject var controller: DictationController
     var body: some View {
         Image(systemName: controller.isRecording ? "waveform.circle.fill" : "waveform.circle")
+    }
+}
+
+/// The `MenuBarExtra` popover's content.
+private struct MenuBarPopoverContent: View {
+    @ObservedObject var controller: DictationController
+    @ObservedObject var settings: AppSettings
+    let keychain: KeychainHelper
+    let hotkeyManager: HotkeyManager
+    @ObservedObject var frontmostTracker: FrontmostAppTracker
+
+    var body: some View {
+        MenuBarView(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
+            .environmentObject(controller)
+            .environmentObject(settings)
+    }
+}
+
+/// The dashboard `Window`'s content.
+private struct DashboardWindowContent: View {
+    @ObservedObject var history: HistoryStore
+    var body: some View {
+        DashboardView().environmentObject(history)
     }
 }
