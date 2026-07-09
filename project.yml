@@ -29,10 +29,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.voltcontent.voltwhispr
-        # Exposes TryCatch (ObjC @try/@catch bridge) to Swift, so an
-        # NSException from AVAudioNode.installTapOnBus — which Swift's
-        # do/catch cannot catch — can be caught instead of crashing the app.
-        SWIFT_OBJC_BRIDGING_HEADER: VoltWhispr/VoltWhispr-Bridging-Header.h
   VoltWhisprTests:
     type: bundle.unit-test
     platform: macOS

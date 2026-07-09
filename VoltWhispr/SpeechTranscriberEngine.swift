@@ -32,11 +32,12 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         case recognitionFailed(String)
     }
 
-    /// Recreated fresh in each `startRecording()` — the input unit's capture
-    /// device can only be changed while the unit is uninitialized, and it stays
-    /// initialized after the first recording, so one shared engine can't switch
-    /// mics safely (see the note in `startRecording()`).
-    private var audioEngine = AVAudioEngine()
+    /// Device-pinned AUHAL capture, created fresh in each `startRecording()`
+    /// and torn down in `finishRecording()`. See `DeviceInputCapture` for why
+    /// this is NOT `AVAudioEngine.inputNode` (the engine's input spins up the
+    /// system-default device first, which breaks pinning any other mic while
+    /// a Bluetooth default like AirPods is connected).
+    private var capture: DeviceInputCapture?
     private let locale = Locale(identifier: "en-US")
     private let provisioner: SpeechModelProvisioner
     private let vocabulary: () -> [String]
@@ -155,80 +156,41 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         // engine makes a mic switch silently capture nothing AND leaves the unit
         // in a corrupt state that crashes on a later switch. A fresh engine has a
         // clean, uninitialized unit that accepts the device change.
-        audioEngine = AVAudioEngine()
-        let input = audioEngine.inputNode
-        // CurrentDevice is sticky, so always set an explicit device — the user's
-        // pinned choice, or the live system default when "auto". Skipping the
-        // call would leave the unit pinned to a previously-selected device.
-        let targetInputDevice: AudioDeviceID? = {
+        // Capture straight from the chosen device via a dedicated AUHAL unit.
+        // The system-default device is never touched, so pinning any mic works
+        // regardless of what the default is (see `DeviceInputCapture`).
+        let deviceID: AudioDeviceID? = {
             if let uid = inputDeviceUID(), let id = AudioDeviceManager.deviceID(forUID: uid) { return id }
             return AudioDeviceManager.defaultInputDeviceID()
         }()
-        if let targetInputDevice { applyInputDevice(targetInputDevice, to: input) }
-        // Prepare AFTER setting the device: this initializes the input unit with
-        // the selected device, so the format read below reflects THAT device
-        // rather than the previous/default one. Installing the tap with a
-        // mismatched format silently delivers zero buffers — the "no mic sound,
-        // waveform flat" symptom.
-        audioEngine.prepare()
-        let rawTapFormat = input.outputFormat(forBus: 0)
-        // The engine's post-prepare() format is a snapshot that can be STALE
-        // after a device redirect (observed: 44100 Hz reported for every
-        // device regardless of its real rate). installTap validates the passed
-        // format against the true hardware format and throws an Objective-C
-        // NSException ("format.sampleRate == inputHWFormat.sampleRate") on
-        // mismatch — so rebuild the format from the device's authoritative
-        // nominal rate, queried straight from CoreAudio.
-        var tapFormat = rawTapFormat
-        if let targetInputDevice,
-           let nativeRate = AudioDeviceManager.nominalSampleRate(for: targetInputDevice),
-           nativeRate != rawTapFormat.sampleRate,
-           let corrected = AVAudioFormat(commonFormat: rawTapFormat.commonFormat, sampleRate: nativeRate,
-                                         channels: rawTapFormat.channelCount, interleaved: rawTapFormat.isInterleaved) {
-            tapFormat = corrected
-        }
-        guard tapFormat.channelCount > 0, tapFormat.sampleRate > 0 else {
-            throw EngineError.recognitionFailed("input device reports no usable format")
-        }
-        input.removeTap(onBus: 0)
-        // The tap runs on CoreAudio's render thread, so the block is @Sendable.
-        // `converter` (a non-Sendable class) is captured via nonisolated(unsafe);
-        // CoreAudio serializes tap callbacks per bus, so the single-threaded
-        // access is safe. `outFormat` is an AVAudioFormat (NS_SWIFT_SENDABLE) so
-        // it captures without ceremony.
-        nonisolated(unsafe) let converter = self.converter
-        let cont = continuation
-        let outFormat = analyzerFormat
-        let levelHandler = audioLevelHandler
-        // installTap can throw an Objective-C NSException (device-specific
-        // preconditions AVFoundation doesn't document). Swift can't catch
-        // those — and here it's worse than a clean crash: startRecording()
-        // runs inside a Swift concurrency Task (hotkey → toggle), and an
-        // NSException unwinding through async frames corrupts the concurrency
-        // runtime, killing the app moments LATER in an unrelated isolation
-        // check (observed: delayed EXC_BAD_ACCESS in the SwiftUI App body).
-        // TryCatch (ObjC @try/@catch bridge) converts it into a thrown
-        // EngineError the controller surfaces as a visible error state.
-        nonisolated(unsafe) let tapInput = input
-        nonisolated(unsafe) let tapEngine = audioEngine
-        var startError: Error?
-        let exceptionReason = TryCatch.runCatchingException {
-            tapInput.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { @Sendable buffer, _ in
-                levelHandler?(rmsLevel(buffer))
-                if let converted = try? converter.convert(buffer, to: outFormat) {
-                    cont.yield(AnalyzerInput(buffer: converted))
-                }
-            }
-            do { try tapEngine.start() }
-            catch { startError = error }
-        }
-        if let exceptionReason {
-            input.removeTap(onBus: 0)
+        guard let deviceID else {
             inputContinuation?.finish()
             inputContinuation = nil
-            throw EngineError.recognitionFailed("audio capture setup failed: \(exceptionReason)")
+            throw EngineError.recognitionFailed("no usable microphone could be selected")
         }
-        if let startError { throw startError }
+        // The capture handler runs on the CoreAudio IO thread, so it is
+        // @Sendable. `converter` (a non-Sendable class) is captured via
+        // nonisolated(unsafe); the IO thread invokes the handler serially, so
+        // the single-threaded access is safe. `outFormat` is an AVAudioFormat
+        // (NS_SWIFT_SENDABLE) and the continuation is Sendable.
+        nonisolated(unsafe) let converter = self.converter
+        let outFormat = analyzerFormat
+        let levelHandler = audioLevelHandler
+        let cont = continuation
+        let capture = DeviceInputCapture { @Sendable buffer in
+            levelHandler?(rmsLevel(buffer))
+            if let converted = try? converter.convert(buffer, to: outFormat) {
+                cont.yield(AnalyzerInput(buffer: converted))
+            }
+        }
+        do {
+            try capture.start(deviceID: deviceID)
+        } catch {
+            inputContinuation?.finish()
+            inputContinuation = nil
+            throw EngineError.recognitionFailed("audio capture couldn't start: \(error)")
+        }
+        self.capture = capture
 
         // Consume results. This Task inherits @MainActor; state mutation is
         // hopped through MainActor.run so it reads clearly regardless.
@@ -267,25 +229,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         }
     }
 
-    /// Best-effort redirect of the engine's input node to `deviceID`.
-    /// `AVAudioInputNode` doesn't expose the modern `AUAudioUnit` (that's only
-    /// on `AVAudioUnit` nodes inserted into the graph, e.g. effects) — the
-    /// built-in I/O node only exposes the legacy `AudioUnit` handle via
-    /// `audioUnit`, so this goes through `AudioUnitSetProperty` with the AUHAL
-    /// `kAudioOutputUnitProperty_CurrentDevice` selector. Never throws: any
-    /// failure (including a nil `audioUnit`) is swallowed and capture silently
-    /// continues on whatever the system default device is.
-    private func applyInputDevice(_ deviceID: AudioDeviceID, to input: AVAudioInputNode) {
-        guard let audioUnit = input.audioUnit else { return }
-        var deviceID = deviceID
-        _ = AudioUnitSetProperty(audioUnit,
-                                  kAudioOutputUnitProperty_CurrentDevice,
-                                  kAudioUnitScope_Global,
-                                  0,
-                                  &deviceID,
-                                  UInt32(MemoryLayout<AudioDeviceID>.size))
-    }
-
     /// Resumes a continuation at most once. `@MainActor`-isolated (hence implicitly
     /// Sendable), so the two racing tasks below resolve it serially and idempotently.
     @MainActor
@@ -309,8 +252,10 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
     }
 
     func finishRecording() async throws -> String {
-        if audioEngine.isRunning { audioEngine.stop() }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        // Stop capture first — `DeviceInputCapture.stop()` drains the IO proc,
+        // so no buffer can be yielded after the continuation is finished.
+        capture?.stop()
+        capture = nil
         inputContinuation?.finish()
         inputContinuation = nil
 

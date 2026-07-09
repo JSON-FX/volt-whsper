@@ -84,9 +84,10 @@ struct DictationApp: App {
 // rather than inline view logic. (Historical note: crashes once blamed on
 // these closures were actually delayed fallout from an NSException thrown by
 // AVAudioNode.installTapOnBus unwinding through Swift-concurrency frames —
-// fixed at the source in SpeechTranscriberEngine/MicLevelMonitor via the
-// TryCatch bridge. The extraction is kept because it's tidier and keeps
-// observed-state reads inside proper View bodies.)
+// eliminated at the source when capture moved off AVAudioEngine.inputNode to
+// the device-pinned AUHAL in DeviceInputCapture. The extraction is kept
+// because it's tidier and keeps observed-state reads inside proper View
+// bodies.)
 
 /// The menu-bar icon.
 private struct MenuBarLabel: View {
