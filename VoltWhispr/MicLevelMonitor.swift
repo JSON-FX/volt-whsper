@@ -44,9 +44,9 @@ final class MicLevelMonitor: ObservableObject {
         // THAT device instead of the previous/default one.
         engine.prepare()
         let format = input.outputFormat(forBus: 0)
-        // A zero/invalid format (mid-switch, or a device that isn't feeding
-        // audio) makes installTap throw an NSException that crashes the app.
-        // Bail to level 0 instead of installing an invalid tap.
+        // A zero/invalid format is one known way installTap can throw; this
+        // guard avoids the obviously-doomed attempt, but it is NOT sufficient
+        // on its own — see the TryCatch wrap below for why.
         guard format.channelCount > 0, format.sampleRate > 0 else { level = 0; return }
         input.removeTap(onBus: 0)
 
@@ -57,17 +57,32 @@ final class MicLevelMonitor: ObservableObject {
         let handler: @Sendable (Float) -> Void = { [weak self] lvl in
             Task { @MainActor in self?.apply(lvl) }
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
-            handler(micRMSLevel(buffer))
+
+        // installTap (and, in principle, prepare/start) can throw an
+        // Objective-C NSException for undocumented, device-specific
+        // preconditions — confirmed via a real crash report's Application
+        // Specific Information: AVAudioNode.installTapOnBus threw from
+        // inside this exact call, past the format guard above. Swift's
+        // do/catch cannot catch NSException, so any such condition would
+        // otherwise crash the whole app. TryCatch (a small ObjC @try/@catch
+        // bridge) makes it recoverable: this device just can't be monitored,
+        // so the meter stays at 0 instead of taking the app down.
+        var startError: Error?
+        let exceptionReason = TryCatch.runCatchingException {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
+                handler(micRMSLevel(buffer))
+            }
+            do { try engine.start() }
+            catch { startError = error }
         }
 
-        do {
-            try engine.start()
-            audioEngine = engine
-        } catch {
+        guard exceptionReason == nil, startError == nil else {
+            input.removeTap(onBus: 0)
             audioEngine = nil
             level = 0
+            return
         }
+        audioEngine = engine
     }
 
     func stop() {
