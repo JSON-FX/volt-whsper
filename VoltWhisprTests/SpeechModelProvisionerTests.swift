@@ -36,4 +36,21 @@ final class SpeechModelProvisionerTests: XCTestCase {
         do { try await SpeechModelProvisioner(inventory: inv).ensureInstalled(for: []); XCTFail() }
         catch { XCTAssertEqual(error as? ProvisionError, .unsupported) }
     }
+
+    func testNilInstallationRequestThrowsUnsupported() async {
+        let inv = MockInventory(.supported, installer: nil)
+        do { try await SpeechModelProvisioner(inventory: inv).ensureInstalled(for: []); XCTFail() }
+        catch { XCTAssertEqual(error as? ProvisionError, .unsupported) }
+    }
+
+    func testDownloadFailureThrowsDownloadFailed() async {
+        let installer = MockInstaller()
+        installer.error = NSError(domain: "test", code: 1)
+        let inv = MockInventory(.supported, installer: installer)
+        do { try await SpeechModelProvisioner(inventory: inv).ensureInstalled(for: []); XCTFail() }
+        catch {
+            guard let provisionError = error as? ProvisionError else { XCTFail("expected ProvisionError, got \(error)"); return }
+            if case .downloadFailed = provisionError {} else { XCTFail() }
+        }
+    }
 }
