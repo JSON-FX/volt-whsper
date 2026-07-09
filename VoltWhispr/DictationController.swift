@@ -97,6 +97,12 @@ final class DictationController: ObservableObject {
     }
 
     private func stopAndClean() async {
+        // Set .cleaning synchronously, before the first `await` below, so a
+        // second near-simultaneous toggle() (e.g. a double-firing hotkey)
+        // observes .cleaning — not .recording — and is ignored by the
+        // `case .cleaning: break` guard in toggle(), instead of racing this
+        // call into a second concurrent finishRecording() on the same engine.
+        state = .cleaning
         AppLog.trace("stopAndClean: awaiting finishRecording()")
         let transcript: String
         do {
@@ -112,7 +118,6 @@ final class DictationController: ObservableObject {
             state = .idle
             return
         }
-        state = .cleaning
         do {
             let cleaned = try await cleanup(transcript)
             AppLog.trace("clean() returned; len=\(cleaned.count) text=\"\(cleaned.prefix(80))\"")

@@ -38,9 +38,19 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
     private let vocabulary: () -> [String]
     private let converter = BufferConverter()
 
+    /// Created fresh in `startRecording()` and cleared in `finishRecording()`.
+    /// A `SpeechModule`'s `results` stream is single-session; reusing one
+    /// across start/finish cycles traps the framework on the next session, so
+    /// `prepare()` must never store one here — it only provisions the model
+    /// and caches `analyzerFormat` (a property of locale/model, not of the
+    /// transcriber instance).
     private var transcriber: SpeechTranscriber?
     private var analyzer: SpeechAnalyzer?
     private var analyzerFormat: AVAudioFormat?
+    /// Set once `prepare()` has provisioned the model and cached
+    /// `analyzerFormat`. `startRecording()` gates readiness on this (not on
+    /// `transcriber`, which is now per-session and nil between recordings).
+    private var isPrepared = false
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
     /// The analyzer-start Task, tracked (not fire-and-forget) so `finishRecording()`
@@ -89,11 +99,15 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         guard supported.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
             throw EngineError.localeUnsupported
         }
-        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
-        do { try await provisioner.ensureInstalled(for: [transcriber]) }
+        // Local probe only — never stored. Provisioning and the analyzer
+        // format are properties of the locale/model, not this instance, so a
+        // transcriber created fresh later in startRecording() yields the
+        // same format without needing to keep this one alive.
+        let probe = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        do { try await provisioner.ensureInstalled(for: [probe]) }
         catch { throw EngineError.modelDownloadFailed(String(describing: error)) }
-        self.transcriber = transcriber
-        self.analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        self.analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe])
+        isPrepared = true
         AppLog.trace("SpeechTranscriberEngine.prepare: format=\(String(describing: self.analyzerFormat))")
     }
 
@@ -102,7 +116,7 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         recognitionError = nil
         startTask?.cancel()
         startTask = nil
-        guard let transcriber, let analyzerFormat else {
+        guard isPrepared, let analyzerFormat else {
             // prepare() hasn't completed yet; kick it and fail this attempt clearly.
             Task { try? await prepare() }
             throw EngineError.notReady
@@ -116,6 +130,11 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         // Audio → AnalyzerInput stream.
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.inputContinuation = continuation
+
+        // Fresh transcriber every session — see the `transcriber` property's
+        // doc comment for why this can't be reused across sessions.
+        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        self.transcriber = transcriber
 
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
@@ -231,6 +250,7 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         resultsTask?.cancel()
         resultsTask = nil
         analyzer = nil
+        transcriber = nil
 
         // Fix 3 — throw-on-total-failure contract (SpeechDictating): an empty
         // transcript together with a captured error means recognition failed
