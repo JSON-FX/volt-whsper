@@ -4,6 +4,7 @@ import SwiftUI
 struct DictationApp: App {
     @StateObject private var settings: AppSettings
     @StateObject private var controller: DictationController
+    @StateObject private var history: HistoryStore
     private let keychain = KeychainHelper.shared
     private let hotkeyManager = HotkeyManager()
     /// Owns the floating waveform pill shown while recording (nil under XCTest).
@@ -12,6 +13,7 @@ struct DictationApp: App {
     init() {
         let settings = AppSettings()
         let keychain = KeychainHelper.shared
+        let history = HistoryStore()
         let engine = SpeechTranscriberEngine(vocabulary: { settings.vocabularyTerms })
         let controller = DictationController(
             engine: engine,
@@ -20,6 +22,7 @@ struct DictationApp: App {
             availability: AppleIntelligenceAvailability(),
             pasteboard: SystemPasteboard(),
             paster: SystemPaster(),
+            history: history,
             appleProvider: { vocabulary in AppleIntelligenceCleanupService(vocabulary: vocabulary) },
             claudeProvider: { key, model, vocabulary in
                 ClaudeCleanupService(apiKey: key, model: model, vocabulary: vocabulary)
@@ -27,6 +30,7 @@ struct DictationApp: App {
         )
         _settings = StateObject(wrappedValue: settings)
         _controller = StateObject(wrappedValue: controller)
+        _history = StateObject(wrappedValue: history)
 
         // Register hotkey + request permissions on launch. Skipped when the
         // process is hosting XCTest (TEST_HOST/BUNDLE_LOADER launch the app
@@ -59,5 +63,11 @@ struct DictationApp: App {
             Image(systemName: controller.isRecording ? "waveform.circle.fill" : "waveform.circle")
         }
         .menuBarExtraStyle(.window)
+
+        Window("Volt Whispr", id: "dashboard") {
+            DashboardView()
+                .environmentObject(history)
+        }
+        .defaultSize(width: 720, height: 560)
     }
 }

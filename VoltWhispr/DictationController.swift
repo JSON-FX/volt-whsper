@@ -29,6 +29,7 @@ final class DictationController: ObservableObject {
     private let availability: AppleIntelligenceAvailabilityChecking
     private let pasteboard: PasteboardWriting
     private let paster: KeystrokePasting
+    private let history: HistoryRecording
     private let appleProvider: (_ vocabulary: [String]) -> CleanupProvider
     private let claudeProvider: (_ apiKey: String, _ model: String, _ vocabulary: [String]) -> CleanupProvider
 
@@ -38,6 +39,7 @@ final class DictationController: ObservableObject {
          availability: AppleIntelligenceAvailabilityChecking,
          pasteboard: PasteboardWriting,
          paster: KeystrokePasting,
+         history: HistoryRecording,
          appleProvider: @escaping (_ vocabulary: [String]) -> CleanupProvider,
          claudeProvider: @escaping (_ apiKey: String, _ model: String, _ vocabulary: [String]) -> CleanupProvider) {
         self.engine = engine
@@ -46,6 +48,7 @@ final class DictationController: ObservableObject {
         self.availability = availability
         self.pasteboard = pasteboard
         self.paster = paster
+        self.history = history
         self.appleProvider = appleProvider
         self.claudeProvider = claudeProvider
     }
@@ -139,6 +142,7 @@ final class DictationController: ObservableObject {
                 AppLog.trace("auto-pasted via ⌘V")
             }
             didAutoPaste = pasted
+            history.add(cleaned)
             state = .done(preview: cleaned)
             scheduleReturnToIdle()
         } catch {

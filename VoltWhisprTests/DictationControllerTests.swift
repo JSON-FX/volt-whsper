@@ -16,11 +16,13 @@ final class DictationControllerTests: XCTestCase {
         apple: any CleanupProvider = MockProvider(.success("apple-clean")),
         claude: MockProvider = MockProvider(.success("claude-clean")),
         pasteboard: MockPasteboard = MockPasteboard(),
-        paster: MockPaster = MockPaster()
+        paster: MockPaster = MockPaster(),
+        history: HistoryRecording = MockHistory()
     ) -> DictationController {
         DictationController(
             engine: speech, settings: settings, keychain: keychain,
             availability: availability, pasteboard: pasteboard, paster: paster,
+            history: history,
             appleProvider: { _ in apple },
             claudeProvider: { _, _, _ in claude }
         )
@@ -180,5 +182,25 @@ final class DictationControllerTests: XCTestCase {
         await c.toggle(); await c.toggle()
         XCTAssertEqual(paster.pasteCount, 0)
         XCTAssertFalse(c.didAutoPaste)
+    }
+
+    /// A successful cleanup records the *cleaned* text (not the raw
+    /// transcript) in history.
+    func testSuccessfulCleanupRecordsHistory() async {
+        let apple = MockProvider(.success("Cleaned text."))
+        let history = MockHistory()
+        let c = makeController(apple: apple, history: history)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(history.added, ["Cleaned text."])
+    }
+
+    /// An empty transcript returns to `.idle` without reaching cleanup, so
+    /// nothing should be recorded.
+    func testEmptyTranscriptDoesNotRecordHistory() async {
+        let speech = MockSpeech(); speech.transcriptToReturn = "   "
+        let history = MockHistory()
+        let c = makeController(speech: speech, history: history)
+        await c.toggle(); await c.toggle()
+        XCTAssertTrue(history.added.isEmpty)
     }
 }

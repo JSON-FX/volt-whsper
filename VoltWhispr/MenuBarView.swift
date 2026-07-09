@@ -13,10 +13,17 @@ struct MenuBarView: View {
     @State private var keySaved = false
     @State private var keyStatus: String?
     @State private var testingKey = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            Button {
+                openWindow(id: "dashboard")
+                NSApp.activate(ignoringOtherApps: true)
+            } label: {
+                Label("Open Dashboard", systemImage: "clock.arrow.circlepath")
+            }
             if !controller.lastResult.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Last dictation").font(.caption2).foregroundStyle(.tertiary)

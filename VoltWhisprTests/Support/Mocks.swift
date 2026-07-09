@@ -130,3 +130,12 @@ final class MockPaster: KeystrokePasting, @unchecked Sendable {
     private(set) var pasteCount = 0
     func paste() { pasteCount += 1 }
 }
+
+// @unchecked Sendable: matches this file's other mocks (see MockSpeech above)
+// — MockHistory's mutable state is only ever touched from @MainActor test
+// methods, so there's no real concurrent access, but the compiler can't
+// derive that automatically for a plain class with a mutable stored property.
+final class MockHistory: HistoryRecording, @unchecked Sendable {
+    private(set) var added: [String] = []
+    func add(_ text: String) { added.append(text) }
+}
