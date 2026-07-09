@@ -21,4 +21,8 @@ final class VocabularyTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: d).customVocabularyRaw, "SSH\ndownstream registration")
         XCTAssertEqual(s.vocabularyTerms, ["SSH", "downstream registration"])
     }
+
+    func testHandlesWindowsAndClassicMacLineEndings() {
+        XCTAssertEqual(Vocabulary.terms(from: "FI\r\nNO\rUK"), ["FI", "NO", "UK"])
+    }
 }

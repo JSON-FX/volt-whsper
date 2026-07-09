@@ -79,6 +79,16 @@ struct MenuBarView: View {
             }
         }
 
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Custom words & phrases").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $settings.customVocabularyRaw)
+                .font(.callout)
+                .frame(height: 56)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+            Text("One per line — e.g. country codes, product names, jargon. Improves recognition of your terms.")
+                .font(.caption2).foregroundStyle(.tertiary)
+        }
+
         HStack {
             Text("Hotkey:")
             Text(hotkeyDescription).monospaced()
