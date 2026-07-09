@@ -8,8 +8,9 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
-    # Set DEVELOPMENT_TEAM to your Personal Team ID and re-run `xcodegen generate`
-    # to sign for daily use. CLI builds/tests below pass CODE_SIGNING_ALLOWED=NO.
+    # Personal Team ID (Apple Development cert OU) — gives the app a STABLE code
+    # identity so Accessibility + Keychain grants persist across rebuilds.
+    DEVELOPMENT_TEAM: XJVWXPU2N9
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
