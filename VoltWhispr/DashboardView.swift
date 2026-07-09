@@ -23,6 +23,8 @@ struct DashboardView: View {
             switch selectedSection ?? .history {
             case .history:
                 historyContent
+            case .usage:
+                UsagePane()
             case .dictionary:
                 DictionaryPane()
             case .settings:
@@ -275,13 +277,14 @@ private struct ActivityStrip: View {
 
 /// The Dashboard sidebar's pages.
 private enum DashboardSection: String, CaseIterable, Identifiable, Hashable {
-    case history, dictionary, settings
+    case history, usage, dictionary, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .history: return "History"
+        case .usage: return "Usage"
         case .dictionary: return "Dictionary"
         case .settings: return "Settings"
         }
@@ -290,6 +293,7 @@ private enum DashboardSection: String, CaseIterable, Identifiable, Hashable {
     var systemImage: String {
         switch self {
         case .history: return "clock.arrow.circlepath"
+        case .usage: return "dollarsign.circle"
         case .dictionary: return "character.book.closed"
         case .settings: return "gearshape"
         }

@@ -18,12 +18,13 @@ final class DictationControllerTests: XCTestCase {
         pasteboard: MockPasteboard = MockPasteboard(),
         paster: MockPaster = MockPaster(),
         history: HistoryRecording = MockHistory(),
+        usage: UsageRecording = MockUsage(),
         appContextReader: AppContextReading = MockAppContextReader()
     ) -> DictationController {
         DictationController(
             engine: speech, settings: settings, keychain: keychain,
             availability: availability, pasteboard: pasteboard, paster: paster,
-            history: history, appContextReader: appContextReader,
+            history: history, usage: usage, appContextReader: appContextReader,
             appleProvider: { _ in apple },
             claudeProvider: { _, _, _ in claude }
         )
@@ -218,12 +219,58 @@ final class DictationControllerTests: XCTestCase {
         let c = DictationController(
             engine: MockSpeech(), settings: s, keychain: MockKeychain(),
             availability: MockAvailability(.available), pasteboard: MockPasteboard(),
-            paster: MockPaster(), history: MockHistory(), appContextReader: reader,
+            paster: MockPaster(), history: MockHistory(), usage: MockUsage(),
+            appContextReader: reader,
             appleProvider: { opts in captured = opts; return apple },
             claudeProvider: { _, _, _ in apple })
         await c.toggle(); await c.toggle()
         XCTAssertEqual(reader.readCount, 1)
         XCTAssertEqual(captured?.appContext, ctx)
+    }
+
+    // MARK: - Usage recording
+
+    /// A Claude cleanup records one usage entry with the model, token counts,
+    /// and frozen cost. Haiku 4.5 is $1/MTok in + $5/MTok out, so 1M+1M = $6.
+    func testClaudeCleanupRecordsUsageWithCost() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "u.\(UUID().uuidString)")!)
+        s.engine = .claude
+        s.claudeModelID = "claude-haiku-4-5"
+        let claude = MockProvider(.success("clean"),
+                                  usage: TokenUsage(inputTokens: 1_000_000, outputTokens: 1_000_000))
+        let usage = MockUsage()
+        let c = makeController(settings: s, keychain: MockKeychain(key: "sk-ant"),
+                               claude: claude, usage: usage)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(usage.recorded.count, 1)
+        let r = usage.recorded.first
+        XCTAssertEqual(r?.modelID, "claude-haiku-4-5")
+        XCTAssertEqual(r?.inputTokens, 1_000_000)
+        XCTAssertEqual(r?.outputTokens, 1_000_000)
+        XCTAssertEqual(r?.costUSD ?? -1, 6.0, accuracy: 0.0001)
+    }
+
+    /// On-device Apple Intelligence cleanup is free — no usage recorded.
+    func testAppleCleanupRecordsNoUsage() async {
+        let apple = MockProvider(.success("clean"))   // usage nil
+        let usage = MockUsage()
+        let c = makeController(apple: apple, usage: usage)
+        await c.toggle(); await c.toggle()
+        XCTAssertTrue(usage.recorded.isEmpty)
+    }
+
+    /// When Apple fails and cleanup falls back to Claude, the Claude usage is
+    /// still recorded (the fallback path funnels through the same recorder).
+    func testAppleFallbackToClaudeRecordsUsage() async {
+        let apple = MockProvider(.failure(.refused))
+        let claude = MockProvider(.success("via claude"),
+                                  usage: TokenUsage(inputTokens: 500, outputTokens: 200))
+        let usage = MockUsage()
+        let c = makeController(keychain: MockKeychain(key: "sk-ant"),
+                               apple: apple, claude: claude, usage: usage)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(usage.recorded.count, 1)
+        XCTAssertEqual(usage.recorded.first?.outputTokens, 200)
     }
 
     /// When `appContextEnabled` is off, cleanup must not read app context at

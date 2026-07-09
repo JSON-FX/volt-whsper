@@ -52,14 +52,15 @@ struct AppleIntelligenceCleanupService: CleanupProvider {
         self.options = options
     }
 
-    func clean(_ transcript: String) async throws -> String {
+    func clean(_ transcript: String) async throws -> CleanupResult {
         let session = LanguageModelSession(
             instructions: instructions + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary) + CleanupPrompt.appContextClause(options.appContext)
         )
         let prompt = CleanupPrompt.userMessage(for: transcript)
         do {
             let response = try await session.respond(to: prompt)
-            return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            // On-device: nothing is billed, so no usage is reported.
+            return CleanupResult(text: response.content.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch is LanguageModelSession.GenerationError {
             // The on-device model's safety guardrails can false-positive on
             // ordinary dictation ("Response may contain sensitive or unsafe

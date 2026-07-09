@@ -22,7 +22,7 @@ struct ClaudeCleanupService: CleanupProvider {
         self.options = options
     }
 
-    func clean(_ transcript: String) async throws -> String {
+    func clean(_ transcript: String) async throws -> CleanupResult {
         guard !apiKey.isEmpty else { throw CleanupError.missingAPIKey }
 
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
@@ -59,6 +59,13 @@ struct ClaudeCleanupService: CleanupProvider {
               let text = content.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String
         else { throw CleanupError.invalidResponse }
 
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Pull token usage for cost tracking. We send no `cache_control`, so the
+        // cache_* fields are always 0 — input/output are all that matter here.
+        let usage: TokenUsage? = (json["usage"] as? [String: Any]).map { u in
+            TokenUsage(inputTokens: (u["input_tokens"] as? Int) ?? 0,
+                       outputTokens: (u["output_tokens"] as? Int) ?? 0)
+        }
+
+        return CleanupResult(text: text.trimmingCharacters(in: .whitespacesAndNewlines), usage: usage)
     }
 }

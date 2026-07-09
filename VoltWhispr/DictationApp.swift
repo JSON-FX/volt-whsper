@@ -5,6 +5,7 @@ struct DictationApp: App {
     @StateObject private var settings: AppSettings
     @StateObject private var controller: DictationController
     @StateObject private var history: HistoryStore
+    @StateObject private var usage: UsageStore
     private let keychain = KeychainHelper.shared
     private let hotkeyManager = HotkeyManager()
     // @StateObject (not a plain `let`): it's an ObservableObject the UI observes
@@ -19,6 +20,7 @@ struct DictationApp: App {
         let settings = AppSettings()
         let keychain = KeychainHelper.shared
         let history = HistoryStore()
+        let usage = UsageStore()
         let engine = SpeechTranscriberEngine(vocabulary: { settings.vocabularyTerms })
         engine.inputDeviceUID = { settings.selectedInputDeviceUID }
         let controller = DictationController(
@@ -29,6 +31,7 @@ struct DictationApp: App {
             pasteboard: SystemPasteboard(),
             paster: SystemPaster(),
             history: history,
+            usage: usage,
             appContextReader: AXAppContextReader(),
             appleProvider: { options in AppleIntelligenceCleanupService(options: options) },
             claudeProvider: { key, model, options in
@@ -38,6 +41,7 @@ struct DictationApp: App {
         _settings = StateObject(wrappedValue: settings)
         _controller = StateObject(wrappedValue: controller)
         _history = StateObject(wrappedValue: history)
+        _usage = StateObject(wrappedValue: usage)
         _frontmostTracker = StateObject(wrappedValue: FrontmostAppTracker())
 
         // Register hotkey + request permissions on launch. Skipped when the
@@ -69,7 +73,7 @@ struct DictationApp: App {
         .menuBarExtraStyle(.window)
 
         Window("Volt Whispr", id: "dashboard") {
-            DashboardWindowContent(history: history, settings: settings, keychain: keychain,
+            DashboardWindowContent(history: history, usage: usage, settings: settings, keychain: keychain,
                                    hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
         }
         .defaultSize(width: 720, height: 560)
@@ -107,6 +111,7 @@ private struct MenuBarPopoverContent: View {
 /// The dashboard `Window`'s content.
 private struct DashboardWindowContent: View {
     @ObservedObject var history: HistoryStore
+    @ObservedObject var usage: UsageStore
     @ObservedObject var settings: AppSettings
     let keychain: KeychainHelper
     let hotkeyManager: HotkeyManager
@@ -115,6 +120,7 @@ private struct DashboardWindowContent: View {
     var body: some View {
         DashboardView(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
             .environmentObject(history)
+            .environmentObject(usage)
             .environmentObject(settings)
     }
 }

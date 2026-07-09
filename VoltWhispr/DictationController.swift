@@ -30,6 +30,7 @@ final class DictationController: ObservableObject {
     private let pasteboard: PasteboardWriting
     private let paster: KeystrokePasting
     private let history: HistoryRecording
+    private let usage: UsageRecording
     private let appContextReader: AppContextReading
     private let appleProvider: (_ options: CleanupOptions) -> CleanupProvider
     private let claudeProvider: (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider
@@ -41,6 +42,7 @@ final class DictationController: ObservableObject {
          pasteboard: PasteboardWriting,
          paster: KeystrokePasting,
          history: HistoryRecording,
+         usage: UsageRecording,
          appContextReader: AppContextReading,
          appleProvider: @escaping (_ options: CleanupOptions) -> CleanupProvider,
          claudeProvider: @escaping (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider) {
@@ -51,6 +53,7 @@ final class DictationController: ObservableObject {
         self.pasteboard = pasteboard
         self.paster = paster
         self.history = history
+        self.usage = usage
         self.appContextReader = appContextReader
         self.appleProvider = appleProvider
         self.claudeProvider = claudeProvider
@@ -158,23 +161,47 @@ final class DictationController: ObservableObject {
             switch availability.check() {
             case .available:
                 do {
-                    return try await appleProvider(options).clean(transcript)
+                    // On-device: free, so no usage is recorded.
+                    return try await appleProvider(options).clean(transcript).text
                 } catch {
                     guard let key = keychain.readAPIKey(), !key.isEmpty else { throw error }
-                    return try await claudeProvider(key, settings.claudeModelID, options).clean(transcript)
+                    return try await cleanWithClaude(key, options, transcript)
                 }
             case .unavailable(let reason):
                 if let key = keychain.readAPIKey(), !key.isEmpty {
-                    return try await claudeProvider(key, settings.claudeModelID, options).clean(transcript)
+                    return try await cleanWithClaude(key, options, transcript)
                 }
                 throw CleanupError.appleIntelligenceUnavailable(reason: reason)
             }
         case .claude:
             if let key = keychain.readAPIKey(), !key.isEmpty {
-                return try await claudeProvider(key, settings.claudeModelID, options).clean(transcript)
+                return try await cleanWithClaude(key, options, transcript)
             }
             throw CleanupError.missingAPIKey
         }
+    }
+
+    /// Run cleanup on Claude and record its metered token usage (with the
+    /// cost frozen at this moment) before returning the cleaned text. Every
+    /// Claude path — the `.claude` engine and both Apple-Intelligence fallbacks
+    /// — funnels through here so recording can't be forgotten at a call site.
+    private func cleanWithClaude(_ key: String, _ options: CleanupOptions, _ transcript: String) async throws -> String {
+        let model = settings.claudeModelID
+        let result = try await claudeProvider(key, model, options).clean(transcript)
+        if let u = result.usage {
+            let now = Date()
+            usage.record(UsageRecord(
+                date: now,
+                modelID: model,
+                inputTokens: u.inputTokens,
+                outputTokens: u.outputTokens,
+                costUSD: ModelPricing.cost(modelID: model,
+                                           inputTokens: u.inputTokens,
+                                           outputTokens: u.outputTokens,
+                                           on: now)
+            ))
+        }
+        return result.text
     }
 
     private func scheduleReturnToIdle() {

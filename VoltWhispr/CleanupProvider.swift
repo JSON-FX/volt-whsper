@@ -1,5 +1,26 @@
 import Foundation
 
+/// Token usage reported by a metered cleanup backend. `nil` on a `CleanupResult`
+/// means the backend is free (on-device Apple Intelligence) — nothing billed,
+/// nothing recorded to usage.
+struct TokenUsage: Sendable, Equatable {
+    let inputTokens: Int
+    let outputTokens: Int
+}
+
+/// What a cleanup produces: the cleaned text, plus token usage when the backend
+/// meters it. Claude fills in `usage` from its API response; Apple Intelligence
+/// returns `usage == nil` (on-device, free). Returning usage here — rather than
+/// discarding it — is what lets `DictationController` record cost per dictation.
+struct CleanupResult: Sendable, Equatable {
+    let text: String
+    let usage: TokenUsage?
+    init(text: String, usage: TokenUsage? = nil) {
+        self.text = text
+        self.usage = usage
+    }
+}
+
 /// A pluggable text-cleanup backend. Both the on-device (Apple Intelligence)
 /// and Claude implementations conform to this.
 ///
@@ -16,7 +37,7 @@ import Foundation
 /// remain conformant with no changes. Same pattern as Task 7's
 /// `SpeechDictating: Sendable`.
 protocol CleanupProvider: Sendable {
-    func clean(_ transcript: String) async throws -> String
+    func clean(_ transcript: String) async throws -> CleanupResult
 }
 
 enum CleanupError: Error, Equatable {

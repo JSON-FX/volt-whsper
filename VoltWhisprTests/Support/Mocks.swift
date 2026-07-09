@@ -41,11 +41,20 @@ final class MockSpeech: SpeechDictating, @unchecked Sendable {
 // @MainActor test methods.
 final class MockProvider: CleanupProvider, @unchecked Sendable {
     var result: Result<String, CleanupError>
+    /// Token usage to report on success. `nil` mimics on-device Apple
+    /// Intelligence (free); set it to mimic a metered Claude response.
+    var usage: TokenUsage?
     private(set) var receivedTranscript: String?
-    init(_ result: Result<String, CleanupError>) { self.result = result }
-    func clean(_ transcript: String) async throws -> String {
+    init(_ result: Result<String, CleanupError>, usage: TokenUsage? = nil) {
+        self.result = result
+        self.usage = usage
+    }
+    func clean(_ transcript: String) async throws -> CleanupResult {
         receivedTranscript = transcript
-        switch result { case .success(let s): return s; case .failure(let e): throw e }
+        switch result {
+        case .success(let s): return CleanupResult(text: s, usage: usage)
+        case .failure(let e): throw e
+        }
     }
 }
 
@@ -91,7 +100,7 @@ final class BlockingProvider: CleanupProvider, @unchecked Sendable {
         releaseContinuation = nil
     }
 
-    func clean(_ transcript: String) async throws -> String {
+    func clean(_ transcript: String) async throws -> CleanupResult {
         hasStarted = true
         startedContinuation?.resume()
         startedContinuation = nil
@@ -100,7 +109,7 @@ final class BlockingProvider: CleanupProvider, @unchecked Sendable {
                 releaseContinuation = c
             }
         }
-        return resultToReturn
+        return CleanupResult(text: resultToReturn)
     }
 }
 
@@ -138,6 +147,13 @@ final class MockPaster: KeystrokePasting, @unchecked Sendable {
 final class MockHistory: HistoryRecording, @unchecked Sendable {
     private(set) var added: [String] = []
     func add(_ text: String) { added.append(text) }
+}
+
+// @unchecked Sendable: matches this file's other mocks — MockUsage's mutable
+// state is only ever touched from @MainActor test methods.
+final class MockUsage: UsageRecording, @unchecked Sendable {
+    private(set) var recorded: [UsageRecord] = []
+    func record(_ record: UsageRecord) { recorded.append(record) }
 }
 
 // @unchecked Sendable: matches this file's other mocks (see MockSpeech above)

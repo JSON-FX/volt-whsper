@@ -17,7 +17,20 @@ final class ClaudeCleanupServiceTests: XCTestCase {
         let body = #"{"content":[{"type":"text","text":"  Hello world. "}],"stop_reason":"end_turn"}"#
         MockURLProtocol.response = (200, Data(body.utf8))
         let result = try await service().clean("um hello world")
-        XCTAssertEqual(result, "Hello world.")
+        XCTAssertEqual(result.text, "Hello world.")
+    }
+
+    func testParsesTokenUsageFromResponse() async throws {
+        let body = #"{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":123,"output_tokens":45}}"#
+        MockURLProtocol.response = (200, Data(body.utf8))
+        let result = try await service().clean("hi")
+        XCTAssertEqual(result.usage, TokenUsage(inputTokens: 123, outputTokens: 45))
+    }
+
+    func testMissingUsageYieldsNilUsage() async throws {
+        MockURLProtocol.response = (200, Data(#"{"content":[{"type":"text","text":"ok"}]}"#.utf8))
+        let result = try await service().clean("hi")
+        XCTAssertNil(result.usage)
     }
 
     func testRequestBodyAndHeaders() async throws {
