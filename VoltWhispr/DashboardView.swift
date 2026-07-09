@@ -1,12 +1,42 @@
 import SwiftUI
 import AppKit
 
-/// The "history dashboard" window (opened from the menu bar): a running
-/// transcript of past dictation outputs, grouped by day.
+/// The dictation dashboard window (opened from the menu bar). A sidebar
+/// splits it into "History" — a running transcript of past dictation
+/// outputs, grouped by day — and "Settings" — the configure-once settings
+/// moved out of the menu-bar popover (see `SettingsPane`).
 struct DashboardView: View {
     @EnvironmentObject var history: HistoryStore
+    let keychain: KeychainHelper
+    let hotkeyManager: HotkeyManager
+    @ObservedObject var frontmostTracker: FrontmostAppTracker
+
+    @State private var selectedSection: DashboardSection? = .history
 
     var body: some View {
+        NavigationSplitView {
+            List(selection: $selectedSection) {
+                ForEach(DashboardSection.allCases) { item in
+                    Label(item.title, systemImage: item.systemImage)
+                        .tag(item)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
+        } detail: {
+            switch selectedSection ?? .history {
+            case .history:
+                historyContent
+            case .settings:
+                SettingsPane(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
+            }
+        }
+        .frame(minWidth: 680, minHeight: 420)
+    }
+
+    // MARK: - History
+
+    @ViewBuilder
+    private var historyContent: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -24,10 +54,7 @@ struct DashboardView: View {
                 }
             }
         }
-        .frame(minWidth: 560, minHeight: 400)
     }
-
-    // MARK: - Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -89,6 +116,27 @@ struct DashboardView: View {
                     Divider()
                 }
             }
+        }
+    }
+}
+
+/// The Dashboard window's sidebar items.
+private enum DashboardSection: String, CaseIterable, Identifiable, Hashable {
+    case history, settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .history: return "History"
+        case .settings: return "Settings"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .history: return "clock.arrow.circlepath"
+        case .settings: return "gearshape"
         }
     }
 }

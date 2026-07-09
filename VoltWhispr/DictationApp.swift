@@ -62,15 +62,15 @@ struct DictationApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarPopoverContent(controller: controller, settings: settings, keychain: keychain,
-                                  hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
+            MenuBarPopoverContent(controller: controller, settings: settings)
         } label: {
             MenuBarLabel(controller: controller)
         }
         .menuBarExtraStyle(.window)
 
         Window("Volt Whispr", id: "dashboard") {
-            DashboardWindowContent(history: history)
+            DashboardWindowContent(history: history, settings: settings, keychain: keychain,
+                                   hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
         }
         .defaultSize(width: 720, height: 560)
     }
@@ -96,12 +96,9 @@ private struct MenuBarLabel: View {
 private struct MenuBarPopoverContent: View {
     @ObservedObject var controller: DictationController
     @ObservedObject var settings: AppSettings
-    let keychain: KeychainHelper
-    let hotkeyManager: HotkeyManager
-    @ObservedObject var frontmostTracker: FrontmostAppTracker
 
     var body: some View {
-        MenuBarView(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
+        MenuBarView()
             .environmentObject(controller)
             .environmentObject(settings)
     }
@@ -110,7 +107,14 @@ private struct MenuBarPopoverContent: View {
 /// The dashboard `Window`'s content.
 private struct DashboardWindowContent: View {
     @ObservedObject var history: HistoryStore
+    @ObservedObject var settings: AppSettings
+    let keychain: KeychainHelper
+    let hotkeyManager: HotkeyManager
+    @ObservedObject var frontmostTracker: FrontmostAppTracker
+
     var body: some View {
-        DashboardView().environmentObject(history)
+        DashboardView(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
+            .environmentObject(history)
+            .environmentObject(settings)
     }
 }

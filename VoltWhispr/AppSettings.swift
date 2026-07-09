@@ -29,6 +29,18 @@ struct HotkeyConfig: Equatable {
         keyCode: UInt32(kVK_Space),
         modifiers: UInt32(controlKey | optionKey)
     )
+
+    /// Human-readable rendering, e.g. "⌃⌥Space" or "⌘⇧Key12" — shared by the
+    /// menu-bar popover's status line and the Dashboard Settings hotkey row.
+    var description: String {
+        var parts = ""
+        if modifiers & UInt32(controlKey) != 0 { parts += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { parts += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { parts += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { parts += "⌘" }
+        if keyCode == UInt32(kVK_Space) { parts += "Space" } else { parts += "Key\(keyCode)" }
+        return parts
+    }
 }
 
 final class AppSettings: ObservableObject {
