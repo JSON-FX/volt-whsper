@@ -4,6 +4,11 @@ import Foundation
 /// API returns token counts but never a cost, so cost is computed here and
 /// frozen into each `UsageRecord` at capture time.
 ///
+/// Source: Anthropic's published rates at https://platform.claude.com/docs/en/pricing
+/// (and .../about-claude/models/overview), captured 2026-06-24. There is no
+/// pricing API, so this table is maintained by hand — re-verify against that
+/// page when editing, and update the date above.
+///
 /// Prices are a one-line edit to update. The one moving part is Claude Sonnet 5's
 /// introductory rate, which reverts to standard after 2026-08-31 — handled
 /// date-aware below so it switches on its own with no future code change, and
