@@ -8,18 +8,18 @@ struct ClaudeCleanupService: CleanupProvider {
     let model: String
     let session: URLSession
     let systemPrompt: String
-    let vocabulary: [String]
+    let options: CleanupOptions
 
     init(apiKey: String,
          model: String,
          session: URLSession = .shared,
          systemPrompt: String = CleanupPrompt.system,
-         vocabulary: [String] = []) {
+         options: CleanupOptions = .init()) {
         self.apiKey = apiKey
         self.model = model
         self.session = session
         self.systemPrompt = systemPrompt
-        self.vocabulary = vocabulary
+        self.options = options
     }
 
     func clean(_ transcript: String) async throws -> String {
@@ -34,7 +34,7 @@ struct ClaudeCleanupService: CleanupProvider {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 4096,
-            "system": systemPrompt + CleanupPrompt.vocabularyClause(vocabulary),
+            "system": systemPrompt + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary),
             "messages": [["role": "user", "content": transcript]],
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

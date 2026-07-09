@@ -18,12 +18,19 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.hotkey, HotkeyConfig.defaultConfig)
         XCTAssertEqual(s.hotkey.keyCode, UInt32(kVK_Space))
         XCTAssertEqual(s.hotkey.modifiers, UInt32(controlKey | optionKey))
+        XCTAssertEqual(s.cleanupStyle, .faithful)
     }
 
     func testEnginePersists() {
         let d = makeDefaults()
         AppSettings(defaults: d).engine = .claude
         XCTAssertEqual(AppSettings(defaults: d).engine, .claude)
+    }
+
+    func testCleanupStylePersists() {
+        let d = makeDefaults()
+        AppSettings(defaults: d).cleanupStyle = .concise
+        XCTAssertEqual(AppSettings(defaults: d).cleanupStyle, .concise)
     }
 
     func testModelAndHotkeyPersist() {

@@ -42,10 +42,17 @@ final class AppSettings: ObservableObject {
         static let claudeModels = "claudeModels"
         static let vocabulary = "customVocabulary"
         static let autoPaste = "autoPaste"
+        static let cleanupStyle = "cleanupStyle"
     }
 
     @Published var engine: CleanupEngine {
         didSet { defaults.set(engine.rawValue, forKey: Key.engine) }
+    }
+    /// The tone/register cleanup rewrites toward. Applies to both cleanup
+    /// engines (Apple Intelligence + Claude). Defaults to `.faithful`, which
+    /// preserves today's behavior exactly.
+    @Published var cleanupStyle: CleanupStyle {
+        didSet { defaults.set(cleanupStyle.rawValue, forKey: Key.cleanupStyle) }
     }
     @Published var claudeModelID: String {
         didSet { defaults.set(claudeModelID, forKey: Key.model) }
@@ -82,6 +89,8 @@ final class AppSettings: ObservableObject {
         self.defaults = defaults
         self.engine = CleanupEngine(rawValue: defaults.string(forKey: Key.engine) ?? "")
             ?? .appleIntelligence
+        self.cleanupStyle = CleanupStyle(rawValue: defaults.string(forKey: Key.cleanupStyle) ?? "")
+            ?? .faithful
         self.claudeModelID = defaults.string(forKey: Key.model) ?? ClaudeModel.defaultID
         if let data = defaults.data(forKey: Key.claudeModels),
            let models = try? JSONDecoder().decode([ClaudeModel].self, from: data),

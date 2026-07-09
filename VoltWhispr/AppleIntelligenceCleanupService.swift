@@ -24,7 +24,7 @@ struct AppleIntelligenceAvailability: AppleIntelligenceAvailabilityChecking {
 /// On-device cleanup via Apple Intelligence. Nothing leaves the Mac.
 struct AppleIntelligenceCleanupService: CleanupProvider {
     let instructions: String
-    let vocabulary: [String]
+    let options: CleanupOptions
 
     /// The on-device model is small and prone to treating a short transcript as
     /// a *request* (and refusing with "I can't assist…") rather than as text to
@@ -42,17 +42,20 @@ struct AppleIntelligenceCleanupService: CleanupProvider {
     correct obvious speech-to-text errors when the intended word is clear from \
     context; and break rambling speech into clear sentences and paragraphs. \
     Preserve the speaker's meaning, intent, and tone, and never add new ideas or \
-    content.
+    content. Format the result to fit the content: bullets for lists, a \
+    numbered list for steps, paragraphs otherwise (only when it genuinely fits).
     """
 
     init(instructions: String = AppleIntelligenceCleanupService.defaultInstructions,
-         vocabulary: [String] = []) {
+         options: CleanupOptions = .init()) {
         self.instructions = instructions
-        self.vocabulary = vocabulary
+        self.options = options
     }
 
     func clean(_ transcript: String) async throws -> String {
-        let session = LanguageModelSession(instructions: instructions + CleanupPrompt.vocabularyClause(vocabulary))
+        let session = LanguageModelSession(
+            instructions: instructions + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary)
+        )
         let prompt = """
         Clean up the following dictation transcript. Output only the cleaned text and nothing else:
 

@@ -23,9 +23,9 @@ struct DictationApp: App {
             pasteboard: SystemPasteboard(),
             paster: SystemPaster(),
             history: history,
-            appleProvider: { vocabulary in AppleIntelligenceCleanupService(vocabulary: vocabulary) },
-            claudeProvider: { key, model, vocabulary in
-                ClaudeCleanupService(apiKey: key, model: model, vocabulary: vocabulary)
+            appleProvider: { options in AppleIntelligenceCleanupService(options: options) },
+            claudeProvider: { key, model, options in
+                ClaudeCleanupService(apiKey: key, model: model, options: options)
             }
         )
         _settings = StateObject(wrappedValue: settings)

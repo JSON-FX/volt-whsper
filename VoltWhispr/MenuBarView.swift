@@ -60,6 +60,10 @@ struct MenuBarView: View {
             Text("Claude API").tag(CleanupEngine.claude)
         }
 
+        Picker("Cleanup style", selection: $settings.cleanupStyle) {
+            ForEach(CleanupStyle.allCases) { Text($0.displayName).tag($0) }
+        }
+
         Picker("Claude model", selection: $settings.claudeModelID) {
             ForEach(settings.claudeModels) { model in Text(model.displayName).tag(model.id) }
         }
