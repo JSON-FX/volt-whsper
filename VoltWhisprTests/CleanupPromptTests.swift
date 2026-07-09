@@ -18,6 +18,16 @@ final class CleanupPromptTests: XCTestCase {
         XCTAssertTrue(CleanupPrompt.system.contains("bullet"))
     }
 
+    func testUserMessageWrapsTranscriptAndForbidsAnswering() {
+        let msg = CleanupPrompt.userMessage(for: "what time is the meeting")
+        // Contains the transcript, delimited...
+        XCTAssertTrue(msg.contains("what time is the meeting"))
+        XCTAssertTrue(msg.contains("<transcript>"))
+        // ...and explicitly forbids answering/replying (the reported bug: the
+        // model answered a dictated question instead of cleaning it up).
+        XCTAssertTrue(msg.lowercased().contains("do not answer it"))
+    }
+
     func testStyleClauseFaithfulIsEmpty() {
         XCTAssertEqual(CleanupPrompt.styleClause(.faithful), "")
     }

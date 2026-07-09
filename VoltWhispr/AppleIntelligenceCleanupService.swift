@@ -56,11 +56,7 @@ struct AppleIntelligenceCleanupService: CleanupProvider {
         let session = LanguageModelSession(
             instructions: instructions + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary) + CleanupPrompt.appContextClause(options.appContext)
         )
-        let prompt = """
-        Clean up the following dictation transcript. Output only the cleaned text and nothing else:
-
-        \(transcript)
-        """
+        let prompt = CleanupPrompt.userMessage(for: transcript)
         do {
             let response = try await session.respond(to: prompt)
             return response.content.trimmingCharacters(in: .whitespacesAndNewlines)

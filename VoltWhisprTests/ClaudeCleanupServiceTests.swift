@@ -36,7 +36,9 @@ final class ClaudeCleanupServiceTests: XCTestCase {
         let messages = json["messages"] as? [[String: Any]]
         XCTAssertEqual(messages?.count, 1)
         XCTAssertEqual(messages?.first?["role"] as? String, "user")
-        XCTAssertEqual(messages?.first?["content"] as? String, "hi")
+        // The transcript is sent wrapped (delimiters + "don't answer it" framing),
+        // not bare, so a dictated question gets cleaned rather than answered.
+        XCTAssertEqual(messages?.first?["content"] as? String, CleanupPrompt.userMessage(for: "hi"))
     }
 
     func testMissingKeyThrows() async {

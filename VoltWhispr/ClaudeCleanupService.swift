@@ -35,7 +35,7 @@ struct ClaudeCleanupService: CleanupProvider {
             "model": model,
             "max_tokens": 4096,
             "system": systemPrompt + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary) + CleanupPrompt.appContextClause(options.appContext),
-            "messages": [["role": "user", "content": transcript]],
+            "messages": [["role": "user", "content": CleanupPrompt.userMessage(for: transcript)]],
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
