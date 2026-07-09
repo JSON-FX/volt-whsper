@@ -6,10 +6,12 @@ enum CleanupEngine: String, CaseIterable, Codable {
     case claude
 }
 
-struct ClaudeModel: Identifiable, Hashable {
+struct ClaudeModel: Identifiable, Hashable, Codable {
     let id: String
     let displayName: String
 
+    /// Built-in fallback list, used until the user fetches their live models
+    /// from the API via "Test & Save".
     static let all: [ClaudeModel] = [
         ClaudeModel(id: "claude-haiku-4-5", displayName: "Haiku 4.5 (fast)"),
         ClaudeModel(id: "claude-sonnet-5", displayName: "Sonnet 5"),
@@ -37,6 +39,7 @@ final class AppSettings: ObservableObject {
         static let model = "claudeModelID"
         static let hotkeyCode = "hotkeyKeyCode"
         static let hotkeyMods = "hotkeyModifiers"
+        static let claudeModels = "claudeModels"
     }
 
     @Published var engine: CleanupEngine {
@@ -44,6 +47,15 @@ final class AppSettings: ObservableObject {
     }
     @Published var claudeModelID: String {
         didSet { defaults.set(claudeModelID, forKey: Key.model) }
+    }
+    /// The Claude models offered in the picker. Defaults to the built-in list;
+    /// replaced with the user's live models when they run "Test & Save".
+    @Published var claudeModels: [ClaudeModel] {
+        didSet {
+            if let data = try? JSONEncoder().encode(claudeModels) {
+                defaults.set(data, forKey: Key.claudeModels)
+            }
+        }
     }
     @Published var hotkey: HotkeyConfig {
         didSet {
@@ -57,6 +69,13 @@ final class AppSettings: ObservableObject {
         self.engine = CleanupEngine(rawValue: defaults.string(forKey: Key.engine) ?? "")
             ?? .appleIntelligence
         self.claudeModelID = defaults.string(forKey: Key.model) ?? ClaudeModel.defaultID
+        if let data = defaults.data(forKey: Key.claudeModels),
+           let models = try? JSONDecoder().decode([ClaudeModel].self, from: data),
+           !models.isEmpty {
+            self.claudeModels = models
+        } else {
+            self.claudeModels = ClaudeModel.all
+        }
         if defaults.object(forKey: Key.hotkeyCode) != nil {
             self.hotkey = HotkeyConfig(
                 keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),

@@ -45,6 +45,16 @@ final class KeychainHelper: KeychainReading, Sendable {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Whether a key is stored, checked WITHOUT reading the secret value. An
+    /// existence/metadata query (no `kSecReturnData`) so it does NOT trigger the
+    /// "wants to use your confidential information" prompt that a data read does.
+    /// Lets the UI show a "key saved" indicator without prompting on every open.
+    func hasKey() -> Bool {
+        var query = baseQuery
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
     @discardableResult
     func deleteAPIKey() -> Bool {
         let status = SecItemDelete(baseQuery as CFDictionary)

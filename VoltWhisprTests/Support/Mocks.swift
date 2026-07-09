@@ -10,6 +10,7 @@ import Foundation
 final class MockSpeech: SpeechDictating, @unchecked Sendable {
     var permissionsGranted = true
     var startError: Error?
+    var finishError: Error?
     var transcriptToReturn = "hello world"
     private(set) var startCalled = false
     // Added for Task 9's busy-state-guard fix: `startCalled` (above) only
@@ -27,7 +28,11 @@ final class MockSpeech: SpeechDictating, @unchecked Sendable {
         startCount += 1
         if let e = startError { throw e }
     }
-    func finishRecording() async -> String { finishCalled = true; return transcriptToReturn }
+    func finishRecording() async throws -> String {
+        finishCalled = true
+        if let e = finishError { throw e }
+        return transcriptToReturn
+    }
 }
 
 // @unchecked Sendable: same rationale as MockSpeech above — MockProvider

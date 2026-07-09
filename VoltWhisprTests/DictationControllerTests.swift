@@ -84,6 +84,35 @@ final class DictationControllerTests: XCTestCase {
         guard case .error = c.state else { return XCTFail("expected error") }
     }
 
+    /// When the on-device model fails (e.g. a guardrail false-positive on benign
+    /// text) and a Claude key is configured, cleanup falls back to Claude
+    /// instead of erroring — the transcript still reaches the clipboard.
+    func testAppleFailureFallsBackToClaudeWithKey() async {
+        let apple = MockProvider(.failure(.refused))
+        let claude = MockProvider(.success("via claude"))
+        let pb = MockPasteboard()
+        let c = makeController(keychain: MockKeychain(key: "sk-ant"),
+                               apple: apple, claude: claude, pasteboard: pb)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(claude.receivedTranscript, "hello world")
+        XCTAssertEqual(pb.written, "via claude")
+        XCTAssertEqual(c.state, .done(preview: "via claude"))
+    }
+
+    /// Recognition failing outright (e.g. macOS Dictation disabled —
+    /// kLSRErrorDomain #201) must surface as a visible error state, not a
+    /// silent empty-transcript return to idle.
+    func testEngineFinishErrorSurfacesError() async {
+        let speech = MockSpeech()
+        speech.finishError = SpeechDictationEngine.EngineError.dictationDisabled
+        let c = makeController(speech: speech)
+        await c.toggle(); await c.toggle()
+        guard case .error(let message) = c.state else {
+            return XCTFail("expected error, got \(c.state)")
+        }
+        XCTAssertTrue(message.contains("Dictation"), "message should tell the user how to fix it: \(message)")
+    }
+
     /// Guards against the bug where `toggle()`'s hotkey entry point treated
     /// `.cleaning` (cleanup in flight) as "start a new recording": stop
     /// (-> `.cleaning`, cleanup awaiting) then immediately press the hotkey

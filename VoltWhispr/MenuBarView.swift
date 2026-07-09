@@ -9,6 +9,9 @@ struct MenuBarView: View {
 
     @State private var apiKeyField = ""
     @State private var recordingHotkey = false
+    @State private var keySaved = false
+    @State private var keyStatus: String?
+    @State private var testingKey = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,8 +30,10 @@ struct MenuBarView: View {
             settingsSection
         }
         .padding()
-        .frame(width: 320)
-        .onAppear { apiKeyField = keychain.readAPIKey() ?? "" }
+        .frame(width: 340)
+        // Existence check only — does NOT read the secret, so it won't trigger
+        // the Keychain "confidential information" prompt on every popover open.
+        .onAppear { keySaved = keychain.hasKey() }
     }
 
     private var header: some View {
@@ -48,13 +53,30 @@ struct MenuBarView: View {
         }
 
         Picker("Claude model", selection: $settings.claudeModelID) {
-            ForEach(ClaudeModel.all) { model in Text(model.displayName).tag(model.id) }
+            ForEach(settings.claudeModels) { model in Text(model.displayName).tag(model.id) }
         }
 
-        HStack {
-            SecureField("Anthropic API key", text: $apiKeyField)
-            Button("Save") { keychain.save(apiKeyField) }
-            Button("Clear") { keychain.deleteAPIKey(); apiKeyField = "" }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                SecureField(keySaved ? "API key saved — paste to replace" : "Anthropic API key",
+                            text: $apiKeyField)
+                Button(testingKey ? "Testing…" : "Test & Save") {
+                    Task { await testAndSaveKey() }
+                }
+                .disabled(testingKey || apiKeyField.isEmpty)
+                Button("Clear") {
+                    keychain.deleteAPIKey()
+                    apiKeyField = ""
+                    keySaved = false
+                    keyStatus = nil
+                    settings.claudeModels = ClaudeModel.all
+                }
+            }
+            if let keyStatus {
+                Text(keyStatus).font(.caption2).foregroundStyle(.secondary)
+            } else if keySaved {
+                Text("A key is saved.").font(.caption2).foregroundStyle(.secondary)
+            }
         }
 
         HStack {
@@ -123,4 +145,42 @@ struct MenuBarView: View {
             return nil
         }
     }
+
+    /// Validate the entered key against the Anthropic Models API; on success,
+    /// save it to the Keychain and populate the model picker with the live list.
+    private func testAndSaveKey() async {
+        testingKey = true
+        keyStatus = "Testing…"
+        defer { testingKey = false }
+        do {
+            let models = try await ClaudeModelsService().listModels(apiKey: apiKeyField)
+            keychain.save(apiKeyField)
+            keySaved = true
+            apiKeyField = ""
+            if !models.isEmpty {
+                settings.claudeModels = models
+                if !models.contains(where: { $0.id == settings.claudeModelID }) {
+                    settings.claudeModelID = models.first!.id
+                }
+            }
+            keyStatus = "✓ Key works — \(models.count) models loaded"
+        } catch {
+            keyStatus = "✗ \(keyErrorMessage(error))"
+        }
+    }
+
+    private func keyErrorMessage(_ error: Error) -> String {
+        switch error {
+        case CleanupError.missingAPIKey:
+            return "Enter a key first"
+        case CleanupError.network(let m):
+            return "Network error: \(m)"
+        case CleanupError.apiError(let m):
+            return (m.contains("authentication_error") || m.contains("invalid x-api-key"))
+                ? "Invalid API key" : "API error"
+        default:
+            return "Couldn't verify key"
+        }
+    }
 }
+

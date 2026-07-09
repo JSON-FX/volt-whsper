@@ -13,6 +13,12 @@ final class DictationController: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var lastResult: String = ""
 
+    /// Rolling window of recent normalized 0...1 mic levels (oldest → newest),
+    /// driving the live waveform shown while recording.
+    static let waveformSampleCount = 44
+    @Published private(set) var audioLevels: [Float] =
+        Array(repeating: 0, count: DictationController.waveformSampleCount)
+
     private let engine: SpeechDictating
     private let settings: AppSettings
     private let keychain: KeychainReading
@@ -41,6 +47,7 @@ final class DictationController: ObservableObject {
 
     /// Hotkey entry point: start recording if idle, otherwise stop + clean.
     func toggle() async {
+        AppLog.trace("toggle() entered; state=\(String(describing: self.state))")
         switch state {
         case .recording:
             await stopAndClean()
@@ -53,49 +60,98 @@ final class DictationController: ObservableObject {
 
     func requestPermissions() async -> Bool { await engine.requestPermissions() }
 
+    /// Feed a new mic level (from the engine, hopped to the main actor). Applied
+    /// only while recording so the waveform reflects the live capture.
+    func handleAudioLevel(_ level: Float) {
+        guard case .recording = state else { return }
+        var levels = audioLevels
+        levels.removeFirst()
+        levels.append(level)
+        audioLevels = levels
+    }
+
+    private func resetAudioLevels() {
+        audioLevels = Array(repeating: 0, count: Self.waveformSampleCount)
+    }
+
+    /// Stop recording and discard the transcript without cleanup (the pill's ✕).
+    func cancelRecording() async {
+        guard case .recording = state else { return }
+        AppLog.trace("cancelRecording()")
+        _ = try? await engine.finishRecording()
+        resetAudioLevels()
+        state = .idle
+    }
+
     private func startRecording() {
+        AppLog.trace("startRecording(): calling engine")
+        resetAudioLevels()
         do {
             try engine.startRecording()
             state = .recording
+            AppLog.trace("state -> recording")
         } catch {
+            AppLog.trace("startRecording threw: \(String(describing: error))")
             state = .error(message(for: error))
         }
     }
 
     private func stopAndClean() async {
-        let transcript = await engine.finishRecording()
+        AppLog.trace("stopAndClean: awaiting finishRecording()")
+        let transcript: String
+        do {
+            transcript = try await engine.finishRecording()
+        } catch {
+            AppLog.trace("finishRecording threw: \(String(describing: error))")
+            state = .error(message(for: error))
+            return
+        }
+        AppLog.trace("finishRecording returned; len=\(transcript.count) text=\"\(transcript)\"")
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            AppLog.trace("empty transcript -> idle")
             state = .idle
             return
         }
         state = .cleaning
         do {
-            let provider = try selectProvider()
-            let cleaned = try await provider.clean(transcript)
+            let cleaned = try await cleanup(transcript)
+            AppLog.trace("clean() returned; len=\(cleaned.count) text=\"\(cleaned.prefix(80))\"")
             lastResult = cleaned
             pasteboard.write(cleaned)
             state = .done(preview: cleaned)
             scheduleReturnToIdle()
         } catch {
+            AppLog.trace("cleanup error: \(String(describing: error))")
             state = .error(message(for: error))
         }
     }
 
-    private func selectProvider() throws -> CleanupProvider {
+    /// Run cleanup for the configured engine, with graceful fallback: if the
+    /// on-device model fails (most often a guardrail false-positive on benign
+    /// text) and a Claude key is configured, retry with Claude rather than
+    /// failing outright.
+    private func cleanup(_ transcript: String) async throws -> String {
         switch settings.engine {
         case .appleIntelligence:
             switch availability.check() {
             case .available:
-                return appleProvider()
+                do {
+                    AppLog.trace("cleanup via Apple Intelligence")
+                    return try await appleProvider().clean(transcript)
+                } catch {
+                    guard let key = keychain.readAPIKey(), !key.isEmpty else { throw error }
+                    AppLog.trace("Apple cleanup failed (\(String(describing: error))); falling back to Claude")
+                    return try await claudeProvider(key, settings.claudeModelID).clean(transcript)
+                }
             case .unavailable(let reason):
                 if let key = keychain.readAPIKey(), !key.isEmpty {
-                    return claudeProvider(key, settings.claudeModelID)
+                    return try await claudeProvider(key, settings.claudeModelID).clean(transcript)
                 }
                 throw CleanupError.appleIntelligenceUnavailable(reason: reason)
             }
         case .claude:
             if let key = keychain.readAPIKey(), !key.isEmpty {
-                return claudeProvider(key, settings.claudeModelID)
+                return try await claudeProvider(key, settings.claudeModelID).clean(transcript)
             }
             throw CleanupError.missingAPIKey
         }
@@ -115,7 +171,7 @@ final class DictationController: ObservableObject {
         case CleanupError.missingAPIKey:
             return "No Claude API key set. Add one in Settings."
         case CleanupError.refused:
-            return "The model refused this request. Try a different model."
+            return "The cleanup model declined this text (a content-filter false-positive). Add a Claude API key for reliable results, or rephrase and try again."
         case CleanupError.network(let m):
             return "Network error: \(m)"
         case CleanupError.apiError(let m):
@@ -124,6 +180,10 @@ final class DictationController: ObservableObject {
             return "On-device speech recognition is unavailable on this Mac."
         case SpeechDictationEngine.EngineError.recognizerUnavailable:
             return "Speech recognizer is unavailable."
+        case SpeechDictationEngine.EngineError.dictationDisabled:
+            return "macOS Dictation is off. Enable it in System Settings → Keyboard → Dictation, then try again."
+        case SpeechDictationEngine.EngineError.recognitionFailed(let m):
+            return "Speech recognition failed: \(m)"
         default:
             return "Something went wrong: \(error.localizedDescription)"
         }

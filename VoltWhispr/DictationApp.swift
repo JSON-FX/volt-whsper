@@ -6,6 +6,8 @@ struct DictationApp: App {
     @StateObject private var controller: DictationController
     private let keychain = KeychainHelper.shared
     private let hotkeyManager = HotkeyManager()
+    /// Owns the floating waveform pill shown while recording (nil under XCTest).
+    private let recordingIndicator: RecordingIndicator?
 
     init() {
         let settings = AppSettings()
@@ -31,8 +33,16 @@ struct DictationApp: App {
         let c = controller
         if !isRunningTests {
             hotkeyManager.register(settings.hotkey)
-            hotkeyManager.onHotkey = { Task { @MainActor in await c.toggle() } }
-            Task { @MainActor in _ = await c.requestPermissions() }
+            AppLog.trace("launch: hotkey registered")
+            hotkeyManager.onHotkey = { AppLog.trace("onHotkey fired"); Task { @MainActor in await c.toggle() } }
+            engine.audioLevelHandler = { level in Task { @MainActor in c.handleAudioLevel(level) } }
+            recordingIndicator = RecordingIndicator(controller: controller)
+            Task { @MainActor in
+                let ok = await c.requestPermissions()
+                AppLog.trace("launch: requestPermissions -> \(ok)")
+            }
+        } else {
+            recordingIndicator = nil
         }
     }
 
