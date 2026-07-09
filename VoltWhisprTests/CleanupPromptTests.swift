@@ -37,4 +37,17 @@ final class CleanupPromptTests: XCTestCase {
     func testStyleClauseFormalMentionsFormal() {
         XCTAssertTrue(CleanupPrompt.styleClause(.formal).contains("formal"))
     }
+
+    func testAppContextClauseEmptyWhenNil() {
+        XCTAssertEqual(CleanupPrompt.appContextClause(nil), "")
+    }
+
+    func testAppContextClauseIncludesAppNameContextAndGuard() {
+        let ctx = AppContext(appName: "Slack", bundleID: "com.tinyspeck.slackmacgap",
+                             focusedText: "reply to Jayson", surroundingText: "Jayson: ship it")
+        let clause = CleanupPrompt.appContextClause(ctx)
+        XCTAssertTrue(clause.contains("Slack"))
+        XCTAssertTrue(clause.contains("Jayson"))                 // names/spellings available
+        XCTAssertTrue(clause.lowercased().contains("do not"))    // the don't-answer/quote guard
+    }
 }

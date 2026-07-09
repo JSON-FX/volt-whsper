@@ -54,7 +54,7 @@ struct AppleIntelligenceCleanupService: CleanupProvider {
 
     func clean(_ transcript: String) async throws -> String {
         let session = LanguageModelSession(
-            instructions: instructions + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary)
+            instructions: instructions + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary) + CleanupPrompt.appContextClause(options.appContext)
         )
         let prompt = """
         Clean up the following dictation transcript. Output only the cleaned text and nothing else:

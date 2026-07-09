@@ -34,7 +34,7 @@ struct ClaudeCleanupService: CleanupProvider {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 4096,
-            "system": systemPrompt + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary),
+            "system": systemPrompt + CleanupPrompt.styleClause(options.style) + CleanupPrompt.vocabularyClause(options.vocabulary) + CleanupPrompt.appContextClause(options.appContext),
             "messages": [["role": "user", "content": transcript]],
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
