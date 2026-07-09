@@ -170,42 +170,46 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         }
     }
 
+    /// Resumes a continuation at most once. `@MainActor`-isolated (hence implicitly
+    /// Sendable), so the two racing tasks below resolve it serially and idempotently.
+    @MainActor
+    private final class OnceResolver {
+        private var cont: CheckedContinuation<Void, Never>?
+        init(_ cont: CheckedContinuation<Void, Never>) { self.cont = cont }
+        func resolve() { cont?.resume(); cont = nil }
+    }
+
+    /// Awaits `task`, but gives up after `timeoutNanos` so a stuck framework task
+    /// can never freeze `finishRecording()`. The task is NOT awaited to completion
+    /// (that is the whole point) — the caller cancels it separately. Mirrors the
+    /// legacy engine's fallback-timer approach.
+    private func awaitBounded(_ task: Task<Void, Never>?, timeoutNanos: UInt64) async {
+        guard let task else { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let resolver = OnceResolver(cont)
+            Task { @MainActor in await task.value; resolver.resolve() }
+            Task { @MainActor in try? await Task.sleep(nanoseconds: timeoutNanos); resolver.resolve() }
+        }
+    }
+
     func finishRecording() async throws -> String {
         if audioEngine.isRunning { audioEngine.stop() }
         audioEngine.inputNode.removeTap(onBus: 0)
         inputContinuation?.finish()
         inputContinuation = nil
 
-        // Fix 2 — make sure analysis actually started before finalizing. On a
-        // very short utterance, finalizing before `start(inputSequence:)` has run
-        // leaves `transcriber.results` non-terminating. `start` returns promptly,
-        // so this await is bounded (the Fix-1 timeout backstops any pathology).
-        await startTask?.value
+        // Ensure start ran before finalizing (ordering), but bounded so a stuck
+        // start can't freeze stop.
+        await awaitBounded(startTask, timeoutNanos: 2_000_000_000)
         startTask = nil
 
-        // Fix 3 — capture a finalize failure (instead of swallowing it) so a
-        // session that produced no transcript can surface the error below.
         do { try await analyzer?.finalizeAndFinishThroughEndOfInput() }
-        catch {
-            recognitionError = error
-            AppLog.trace("SpeechTranscriberEngine finalize error: \(String(describing: error))")
-        }
+        catch { AppLog.trace("finalize error: \(String(describing: error))"); recognitionError = error }
 
-        // Fix 1 — bounded drain. Race the results drain against a ~2s timeout so
-        // a non-terminating `results` stream can never freeze the app on stop
-        // (the legacy engine uses a ~1.5s fallback for the same reason).
-        // Whichever child finishes first wins; then cancel the underlying drain
-        // task AND the loser child so the group's scope-exit can't block. The
-        // group body inherits @MainActor (via #isolation); its child closures are
-        // @Sendable and capture only the Sendable `drain` handle — no data race.
-        let drain = resultsTask
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await drain?.value }
-            group.addTask { try? await Task.sleep(nanoseconds: 2_000_000_000) }
-            _ = await group.next()
-            self.resultsTask?.cancel()
-            group.cancelAll()
-        }
+        // Bounded drain: never structurally await the results task (its stream
+        // may not terminate on cancellation); give up after ~2s and move on.
+        await awaitBounded(resultsTask, timeoutNanos: 2_000_000_000)
+        resultsTask?.cancel()   // fire-and-forget; do NOT await
         resultsTask = nil
         analyzer = nil
 
