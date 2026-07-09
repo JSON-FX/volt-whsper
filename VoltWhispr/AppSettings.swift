@@ -43,6 +43,20 @@ struct HotkeyConfig: Equatable {
     }
 }
 
+/// Where the floating recording pill sits on screen while dictating.
+enum RecordingIndicatorPosition: String, CaseIterable, Codable, Identifiable {
+    case top, bottom, left, right
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .top: return "Top"
+        case .bottom: return "Bottom"
+        case .left: return "Left"
+        case .right: return "Right"
+        }
+    }
+}
+
 final class AppSettings: ObservableObject {
     private let defaults: UserDefaults
 
@@ -58,6 +72,7 @@ final class AppSettings: ObservableObject {
         static let appContextEnabled = "appContextEnabled"
         static let appContextAllowlist = "appContextAllowlist"
         static let inputDevice = "selectedInputDeviceUID"
+        static let recordingPosition = "recordingPosition"
     }
 
     @Published var engine: CleanupEngine {
@@ -110,6 +125,11 @@ final class AppSettings: ObservableObject {
     @Published var selectedInputDeviceUID: String? {
         didSet { defaults.set(selectedInputDeviceUID, forKey: Key.inputDevice) }
     }
+    /// Where the floating recording pill appears while dictating. Defaults to
+    /// the top (just below the menu bar), which is the historical behavior.
+    @Published var recordingPosition: RecordingIndicatorPosition {
+        didSet { defaults.set(recordingPosition.rawValue, forKey: Key.recordingPosition) }
+    }
 
     /// Cleaned custom-vocabulary terms derived from `customVocabularyRaw`.
     var vocabularyTerms: [String] { Vocabulary.terms(from: customVocabularyRaw) }
@@ -134,6 +154,8 @@ final class AppSettings: ObservableObject {
         self.appContextEnabled = defaults.bool(forKey: Key.appContextEnabled)   // default false
         self.appContextAllowlist = Set(defaults.stringArray(forKey: Key.appContextAllowlist) ?? [])
         self.selectedInputDeviceUID = defaults.string(forKey: Key.inputDevice)  // default nil
+        self.recordingPosition = RecordingIndicatorPosition(rawValue: defaults.string(forKey: Key.recordingPosition) ?? "")
+            ?? .top
         if defaults.object(forKey: Key.hotkeyCode) != nil {
             self.hotkey = HotkeyConfig(
                 keyCode: UInt32(defaults.integer(forKey: Key.hotkeyCode)),

@@ -25,6 +25,7 @@ struct SettingsPane: View {
                 cleanupCard
                 appContextCard
                 autoPasteCard
+                recordingIndicatorCard
                 shortcutCard
             }
             .padding(.horizontal, 28)
@@ -159,6 +160,22 @@ struct SettingsPane: View {
                     .controlSize(.small)
                 }
             }
+        }
+    }
+
+    // MARK: - Recording indicator
+
+    private var recordingIndicatorCard: some View {
+        SettingsCard(
+            icon: "waveform",
+            title: "Recording indicator",
+            subtitle: "Where the live waveform pill floats while you're dictating."
+        ) {
+            Picker("Position", selection: $settings.recordingPosition) {
+                ForEach(RecordingIndicatorPosition.allCases) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
         }
     }
 

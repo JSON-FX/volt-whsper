@@ -19,6 +19,13 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.hotkey.keyCode, UInt32(kVK_Space))
         XCTAssertEqual(s.hotkey.modifiers, UInt32(controlKey | optionKey))
         XCTAssertEqual(s.cleanupStyle, .faithful)
+        XCTAssertEqual(s.recordingPosition, .top)
+    }
+
+    func testRecordingPositionPersists() {
+        let d = makeDefaults()
+        AppSettings(defaults: d).recordingPosition = .bottom
+        XCTAssertEqual(AppSettings(defaults: d).recordingPosition, .bottom)
     }
 
     func testEnginePersists() {

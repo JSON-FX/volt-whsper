@@ -17,6 +17,10 @@ final class DictationController: ObservableObject {
     /// or Accessibility permission not granted).
     @Published private(set) var didAutoPaste = false
 
+    /// When the current recording started, for the pill's elapsed timer. Set at
+    /// each `startRecording()`; only read while `state == .recording`.
+    @Published private(set) var recordingStartedAt: Date?
+
     /// Rolling window of recent normalized 0...1 mic levels (oldest → newest),
     /// driving the live waveform shown while recording.
     static let waveformSampleCount = 44
@@ -102,6 +106,7 @@ final class DictationController: ObservableObject {
         didAutoPaste = false
         do {
             try engine.startRecording()
+            recordingStartedAt = Date()
             state = .recording
         } catch {
             state = .error(message(for: error))

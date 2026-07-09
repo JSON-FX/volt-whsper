@@ -54,7 +54,7 @@ struct DictationApp: App {
             hotkeyManager.register(settings.hotkey)
             hotkeyManager.onHotkey = { Task { @MainActor in await c.toggle() } }
             engine.audioLevelHandler = { level in Task { @MainActor in c.handleAudioLevel(level) } }
-            recordingIndicator = RecordingIndicator(controller: controller)
+            recordingIndicator = RecordingIndicator(controller: controller, settings: settings)
             Task { try? await engine.prepare() }
             Task { @MainActor in
                 _ = await c.requestPermissions()
