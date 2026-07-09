@@ -165,6 +165,12 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
             return AudioDeviceManager.defaultInputDeviceID()
         }()
         if let targetInputDevice { applyInputDevice(targetInputDevice, to: input) }
+        // Prepare AFTER setting the device: this initializes the input unit with
+        // the selected device, so the format read below reflects THAT device
+        // rather than the previous/default one. Installing the tap with a
+        // mismatched format silently delivers zero buffers — the "no mic sound,
+        // waveform flat" symptom.
+        audioEngine.prepare()
         let tapFormat = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
         // The tap runs on CoreAudio's render thread, so the block is @Sendable.
@@ -182,7 +188,6 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
                 cont.yield(AnalyzerInput(buffer: converted))
             }
         }
-        audioEngine.prepare()
         try audioEngine.start()
 
         // Consume results. This Task inherits @MainActor; state mutation is
