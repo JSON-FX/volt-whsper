@@ -32,7 +32,11 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         case recognitionFailed(String)
     }
 
-    private let audioEngine = AVAudioEngine()
+    /// Recreated fresh in each `startRecording()` — the input unit's capture
+    /// device can only be changed while the unit is uninitialized, and it stays
+    /// initialized after the first recording, so one shared engine can't switch
+    /// mics safely (see the note in `startRecording()`).
+    private var audioEngine = AVAudioEngine()
     private let locale = Locale(identifier: "en-US")
     private let provisioner: SpeechModelProvisioner
     private let vocabulary: () -> [String]
@@ -145,6 +149,13 @@ final class SpeechTranscriberEngine: @preconcurrency SpeechDictating, @unchecked
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
 
+        // Start each session from a FRESH engine. `kAudioOutputUnitProperty_
+        // CurrentDevice` can only be set on an *uninitialized* input unit, and
+        // the unit stays initialized after the first recording — so reusing one
+        // engine makes a mic switch silently capture nothing AND leaves the unit
+        // in a corrupt state that crashes on a later switch. A fresh engine has a
+        // clean, uninitialized unit that accepts the device change.
+        audioEngine = AVAudioEngine()
         let input = audioEngine.inputNode
         // CurrentDevice is sticky, so always set an explicit device — the user's
         // pinned choice, or the live system default when "auto". Skipping the
