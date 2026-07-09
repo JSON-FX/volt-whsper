@@ -1,12 +1,11 @@
 import SwiftUI
 import ApplicationServices
 
-/// The Dashboard window's "Settings" section: the configure-once settings
-/// that used to clutter the menu-bar popover. `MenuBarView` keeps only the
-/// quick per-dictation controls (mic, cleanup engine/style, Claude model);
-/// everything here — API key, app-aware context, vocabulary, auto-paste,
-/// hotkey — moved out to make room. Pure relocation: every control below is
-/// still bound to the same shared `AppSettings` instance the popover uses.
+/// The Dashboard's "Settings" page: the configure-once preferences. Grouped
+/// into native inset cards (System Settings idiom) — each with a brand-tinted
+/// glyph, a title, and a one-line explanation of what it does. Every control is
+/// still bound to the same shared `AppSettings` the popover uses; the custom
+/// vocabulary moved out to its own Dictionary page.
 struct SettingsPane: View {
     @EnvironmentObject var settings: AppSettings
     let keychain: KeychainHelper
@@ -21,135 +20,166 @@ struct SettingsPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                header
-                section("Cleanup") { apiKeyRow }
-                section("App-aware context") { appContextBlock }
-                section("Vocabulary") { vocabularyBlock }
-                section("Auto-paste") { autoPasteBlock }
-                section("Hotkey") { hotkeyRow }
+            VStack(alignment: .leading, spacing: 18) {
+                masthead
+                cleanupCard
+                appContextCard
+                autoPasteCard
+                shortcutCard
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 22)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 680, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         // Existence check only — does NOT read the secret, so it won't trigger
         // the Keychain "confidential information" prompt on every window open.
-        .onAppear {
-            keySaved = keychain.hasKey()
+        .onAppear { keySaved = keychain.hasKey() }
+    }
+
+    private var masthead: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Eyebrow("Settings")
+            Text("Preferences")
+                .font(.voltDisplay(28))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var header: some View {
-        Text("Settings")
-            .font(.system(size: 26, weight: .semibold))
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    // MARK: - Cleanup (API key)
 
-    @ViewBuilder
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased())
-                .font(.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(.secondary)
-            content()
-        }
-    }
-
-    // MARK: - Moved settings blocks (bindings/actions identical to the former popover)
-
-    @ViewBuilder private var apiKeyRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                SecureField(keySaved ? "API key saved — paste to replace" : "Anthropic API key",
-                            text: $apiKeyField)
-                Button(testingKey ? "Testing…" : "Test & Save") {
-                    Task { await testAndSaveKey() }
-                }
-                .disabled(testingKey || apiKeyField.isEmpty)
-                Button("Clear") {
-                    keychain.deleteAPIKey()
-                    apiKeyField = ""
-                    keySaved = false
-                    keyStatus = nil
-                    settings.claudeModels = ClaudeModel.all
-                }
-            }
-            if let keyStatus {
-                Text(keyStatus).font(.caption2).foregroundStyle(.secondary)
-            } else if keySaved {
-                Text("A key is saved.").font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private var appContextBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("App-aware context", isOn: $settings.appContextEnabled)
-            if settings.appContextEnabled {
-                Text("Reads the front app's on-screen text to match names/spellings & tone. On the Claude engine this text is sent to the cloud with your dictation.")
-                    .font(.caption2).foregroundStyle(.tertiary)
-                if let app = frontmostTracker.lastApp {
-                    Button("Allow context from \(app.name)") {
-                        settings.appContextAllowlist.insert(app.bundleID)
+    private var cleanupCard: some View {
+        SettingsCard(
+            icon: "sparkles",
+            title: "Cleanup",
+            subtitle: "Claude polishes your dictation in the cloud. On-device Apple Intelligence needs no key."
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    SecureField(keySaved ? "Key saved — paste a new one to replace it" : "Anthropic API key",
+                                text: $apiKeyField)
+                        .textFieldStyle(.roundedBorder)
+                    Button(testingKey ? "Testing…" : "Test & Save") {
+                        Task { await testAndSaveKey() }
                     }
-                } else {
-                    Text("Switch to an app, then reopen this menu to allow it.")
-                        .font(.caption2).foregroundStyle(.tertiary)
+                    .disabled(testingKey || apiKeyField.isEmpty)
+                    Button("Clear") {
+                        keychain.deleteAPIKey()
+                        apiKeyField = ""
+                        keySaved = false
+                        keyStatus = nil
+                        settings.claudeModels = ClaudeModel.all
+                    }
+                    .disabled(!keySaved && apiKeyField.isEmpty)
                 }
-                ForEach(Array(settings.appContextAllowlist).sorted(), id: \.self) { id in
-                    HStack {
-                        Text(id).font(.caption).lineLimit(1).truncationMode(.middle)
-                        Spacer()
+                if let keyStatus {
+                    Text(keyStatus).font(.caption).foregroundStyle(.secondary)
+                } else if keySaved {
+                    Label("A key is saved to your Keychain.", systemImage: "checkmark.seal.fill")
+                        .font(.caption).foregroundStyle(Volt.signal)
+                }
+            }
+        }
+    }
+
+    // MARK: - App-aware context
+
+    private var appContextCard: some View {
+        SettingsCard(
+            icon: "rectangle.on.rectangle.angled",
+            title: "App-aware context",
+            subtitle: "Match names, spellings, and tone from the app you're dictating into."
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Read the front app's on-screen text", isOn: $settings.appContextEnabled)
+                    .toggleStyle(.switch)
+                if settings.appContextEnabled {
+                    Text("With the Claude engine, that on-screen text is sent to the cloud alongside your dictation.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Divider().padding(.vertical, 2)
+                    Text("Allowed apps").font(.caption).foregroundStyle(.secondary)
+
+                    if let app = frontmostTracker.lastApp {
                         Button {
-                            settings.appContextAllowlist.remove(id)
-                        } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain)
+                            settings.appContextAllowlist.insert(app.bundleID)
+                        } label: {
+                            Label("Allow context from \(app.name)", systemImage: "plus.circle.fill")
+                        }
+                        .buttonStyle(.link)
+                        .disabled(settings.appContextAllowlist.contains(app.bundleID))
+                    } else {
+                        Text("Switch to another app, then come back — it'll show up here to allow.")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
+
+                    if settings.appContextAllowlist.isEmpty {
+                        Text("None yet — context is only read from apps you allow.")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    } else {
+                        ForEach(Array(settings.appContextAllowlist).sorted(), id: \.self) { id in
+                            HStack {
+                                Text(id).font(.voltMono(11)).lineLimit(1).truncationMode(.middle)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    settings.appContextAllowlist.remove(id)
+                                } label: { Image(systemName: "minus.circle.fill") }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                                .help("Remove")
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder private var vocabularyBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Custom words & phrases").font(.caption).foregroundStyle(.secondary)
-            TextEditor(text: $settings.customVocabularyRaw)
-                .font(.callout)
-                .frame(height: 56)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
-            Text("One per line — e.g. country codes, product names, jargon. Improves recognition of your terms.")
-                .font(.caption2).foregroundStyle(.tertiary)
-        }
-    }
+    // MARK: - Auto-paste
 
-    @ViewBuilder private var autoPasteBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Auto-paste to the active app", isOn: $settings.autoPaste)
-            if settings.autoPaste && !AXIsProcessTrusted() {
-                Text("Needs Accessibility permission to paste")
-                    .font(.caption2).foregroundStyle(.secondary)
-                Button("Grant Accessibility…") {
-                    requestAccessibilityPrompt()
-                    openAccessibilitySettings()
+    private var autoPasteCard: some View {
+        SettingsCard(
+            icon: "doc.on.clipboard",
+            title: "Auto-paste",
+            subtitle: "Drop cleaned text straight into the app you're working in."
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Paste into the active app after cleanup", isOn: $settings.autoPaste)
+                    .toggleStyle(.switch)
+                if settings.autoPaste && !AXIsProcessTrusted() {
+                    Label("Needs Accessibility permission to paste for you.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                    Button("Grant Accessibility…") {
+                        requestAccessibilityPrompt()
+                        openAccessibilitySettings()
+                    }
+                    .controlSize(.small)
                 }
             }
         }
     }
 
-    @ViewBuilder private var hotkeyRow: some View {
-        HStack {
-            Text("Hotkey:")
-            Text(settings.hotkey.description).monospaced()
-            Spacer()
-            Button(recordingHotkey ? "Press keys…" : "Change") { beginRecordingHotkey() }
+    // MARK: - Shortcut
+
+    private var shortcutCard: some View {
+        SettingsCard(
+            icon: "command",
+            title: "Shortcut",
+            subtitle: "The global key that starts and stops dictation."
+        ) {
+            HStack(spacing: 12) {
+                KeycapChip(text: settings.hotkey.description)
+                Spacer()
+                Button(recordingHotkey ? "Press keys…" : "Change shortcut") { beginRecordingHotkey() }
+                    .controlSize(.small)
+            }
         }
     }
 
-    // MARK: - Moved methods (verbatim from MenuBarView)
+    // MARK: - Actions (unchanged behavior)
 
     private func beginRecordingHotkey() {
         guard !recordingHotkey else { return }
@@ -202,5 +232,52 @@ struct SettingsPane: View {
         default:
             return "Couldn't verify key"
         }
+    }
+}
+
+// MARK: - Building blocks
+
+/// A settings group: brand glyph + title + one-line explanation, then content.
+private struct SettingsCard<Content: View>: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                IconTile(systemName: icon)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 15, weight: .semibold))
+                    Text(subtitle)
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
+    }
+}
+
+/// A monospaced "keycap" chip for the current shortcut.
+struct KeycapChip: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.voltMono(13, weight: .medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Volt.hairline, lineWidth: 1)
+            )
     }
 }

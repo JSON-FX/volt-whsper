@@ -44,6 +44,10 @@ targets:
       base:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/VoltWhispr.app/Contents/MacOS/VoltWhispr"
         BUNDLE_LOADER: "$(TEST_HOST)"
+        # The base DEVELOPMENT_TEAM forces code signing on this unit-test
+        # bundle, which then needs an Info.plist; generate one automatically
+        # (Xcode's own recommended fix) so `xcodebuild test` can sign it.
+        GENERATE_INFOPLIST_FILE: "YES"
 schemes:
   VoltWhispr:
     build:
