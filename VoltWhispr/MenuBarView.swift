@@ -7,6 +7,7 @@ struct MenuBarView: View {
     @EnvironmentObject var settings: AppSettings
     let keychain: KeychainHelper
     let hotkeyManager: HotkeyManager
+    @ObservedObject var frontmostTracker: FrontmostAppTracker
 
     @State private var apiKeyField = ""
     @State private var recordingHotkey = false
@@ -69,10 +70,13 @@ struct MenuBarView: View {
             if settings.appContextEnabled {
                 Text("Reads the front app's on-screen text to match names/spellings & tone. On the Claude engine this text is sent to the cloud with your dictation.")
                     .font(.caption2).foregroundStyle(.tertiary)
-                Button("Allow context from the current app") {
-                    if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier {
-                        settings.appContextAllowlist.insert(id)
+                if let app = frontmostTracker.lastApp {
+                    Button("Allow context from \(app.name)") {
+                        settings.appContextAllowlist.insert(app.bundleID)
                     }
+                } else {
+                    Text("Switch to an app, then reopen this menu to allow it.")
+                        .font(.caption2).foregroundStyle(.tertiary)
                 }
                 ForEach(Array(settings.appContextAllowlist).sorted(), id: \.self) { id in
                     HStack {

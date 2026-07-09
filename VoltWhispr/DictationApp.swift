@@ -7,6 +7,7 @@ struct DictationApp: App {
     @StateObject private var history: HistoryStore
     private let keychain = KeychainHelper.shared
     private let hotkeyManager = HotkeyManager()
+    private let frontmostTracker = FrontmostAppTracker()
     /// Owns the floating waveform pill shown while recording (nil under XCTest).
     private let recordingIndicator: RecordingIndicator?
 
@@ -55,7 +56,7 @@ struct DictationApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(keychain: keychain, hotkeyManager: hotkeyManager)
+            MenuBarView(keychain: keychain, hotkeyManager: hotkeyManager, frontmostTracker: frontmostTracker)
                 .environmentObject(controller)
                 .environmentObject(settings)
         } label: {
