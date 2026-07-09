@@ -15,6 +15,7 @@ struct MenuBarView: View {
     @State private var keyStatus: String?
     @State private var testingKey = false
     @State private var inputDevices: [AudioInputDevice] = []
+    @StateObject private var micMonitor = MicLevelMonitor()
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -46,6 +47,13 @@ struct MenuBarView: View {
         .onAppear {
             keySaved = keychain.hasKey()
             inputDevices = AudioDeviceManager.inputDevices()
+            micMonitor.start(deviceUID: settings.selectedInputDeviceUID)
+        }
+        .onDisappear {
+            micMonitor.stop()
+        }
+        .onChange(of: settings.selectedInputDeviceUID) { _, newUID in
+            micMonitor.start(deviceUID: newUID)
         }
     }
 
@@ -60,11 +68,14 @@ struct MenuBarView: View {
     }
 
     @ViewBuilder private var settingsSection: some View {
-        Picker("Microphone", selection: $settings.selectedInputDeviceUID) {
-            Text("System Default (auto)").tag(String?.none)
-            ForEach(inputDevices) { device in
-                Text(device.name).tag(String?.some(device.uid))
+        HStack {
+            Picker("Microphone", selection: $settings.selectedInputDeviceUID) {
+                Text("System Default (auto)").tag(String?.none)
+                ForEach(inputDevices) { device in
+                    Text(device.name).tag(String?.some(device.uid))
+                }
             }
+            MicLevelView(level: micMonitor.level)
         }
 
         Picker("Cleanup engine", selection: $settings.engine) {
