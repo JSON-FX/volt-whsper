@@ -18,7 +18,19 @@ targets:
     type: application
     platform: macOS
     sources:
-      - VoltWhispr
+      - path: VoltWhispr
+        excludes:
+          - "Vendor"
+      # The adapter's Perl entrypoint, copied into the app bundle's Resources.
+      - path: VoltWhispr/Vendor/mediaremote-adapter/mediaremote-adapter.pl
+        buildPhase: resources
+    # The MediaRemote adapter framework is BUNDLED (embedded + signed) but NOT
+    # linked — /usr/bin/perl dlopens it at runtime; our app never links it.
+    dependencies:
+      - framework: VoltWhispr/Vendor/mediaremote-adapter/MediaRemoteAdapter.framework
+        embed: true
+        codeSign: true
+        link: false
     info:
       path: VoltWhispr/Info.plist
       properties:
