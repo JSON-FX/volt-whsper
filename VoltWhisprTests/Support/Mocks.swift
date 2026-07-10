@@ -165,3 +165,16 @@ final class MockAppContextReader: AppContextReading, @unchecked Sendable {
     private(set) var readCount = 0
     func readContext(allowlist: Set<String>) -> AppContext? { readCount += 1; return contextToReturn }
 }
+
+// @unchecked Sendable: matches this file's other mocks — MockMediaPauser
+// conforms to `MediaPausing: Sendable`, so the class must satisfy Sendable
+// despite its mutable counters. `DictationController` `await`s these from the
+// main actor and the methods don't suspend, so they run on the main actor —
+// no real concurrent access, but the compiler can't derive that for a plain
+// class with mutable stored properties.
+final class MockMediaPauser: MediaPausing, @unchecked Sendable {
+    private(set) var pauseCount = 0
+    private(set) var resumeCount = 0
+    func pauseIfPlaying() async { pauseCount += 1 }
+    func resumeIfPaused() async { resumeCount += 1 }
+}

@@ -19,12 +19,14 @@ final class DictationControllerTests: XCTestCase {
         paster: MockPaster = MockPaster(),
         history: HistoryRecording = MockHistory(),
         usage: UsageRecording = MockUsage(),
-        appContextReader: AppContextReading = MockAppContextReader()
+        appContextReader: AppContextReading = MockAppContextReader(),
+        mediaPauser: MockMediaPauser = MockMediaPauser()
     ) -> DictationController {
         DictationController(
             engine: speech, settings: settings, keychain: keychain,
             availability: availability, pasteboard: pasteboard, paster: paster,
             history: history, usage: usage, appContextReader: appContextReader,
+            mediaPauser: mediaPauser,
             appleProvider: { _ in apple },
             claudeProvider: { _, _, _ in claude }
         )
@@ -221,6 +223,7 @@ final class DictationControllerTests: XCTestCase {
             availability: MockAvailability(.available), pasteboard: MockPasteboard(),
             paster: MockPaster(), history: MockHistory(), usage: MockUsage(),
             appContextReader: reader,
+            mediaPauser: MockMediaPauser(),
             appleProvider: { opts in captured = opts; return apple },
             claudeProvider: { _, _, _ in apple })
         await c.toggle(); await c.toggle()
@@ -283,5 +286,65 @@ final class DictationControllerTests: XCTestCase {
         let c = makeController(settings: s, appContextReader: reader)
         await c.toggle(); await c.toggle()
         XCTAssertEqual(reader.readCount, 0)
+    }
+
+    // MARK: - Media pause/resume
+
+    /// Starting a recording with the setting on pauses media exactly once.
+    func testStartPausesMediaWhenEnabled() async {
+        let mp = MockMediaPauser()
+        let c = makeController(mediaPauser: mp)   // default settings: pauseMedia on
+        await c.toggle()                          // idle -> recording
+        XCTAssertEqual(mp.pauseCount, 1)
+    }
+
+    /// With the setting off, starting a recording never touches media.
+    func testStartDoesNotPauseMediaWhenDisabled() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "pm.\(UUID().uuidString)")!)
+        s.pauseMediaWhileRecording = false
+        let mp = MockMediaPauser()
+        let c = makeController(settings: s, mediaPauser: mp)
+        await c.toggle()
+        XCTAssertEqual(mp.pauseCount, 0)
+    }
+
+    /// Stopping (the normal clean path) resumes media.
+    func testStopResumesMedia() async {
+        let mp = MockMediaPauser()
+        let c = makeController(mediaPauser: mp)
+        await c.toggle(); await c.toggle()        // record -> stop+clean
+        XCTAssertEqual(mp.resumeCount, 1)
+    }
+
+    /// Cancelling (the pill's ✕) resumes media.
+    func testCancelResumesMedia() async {
+        let mp = MockMediaPauser()
+        let c = makeController(mediaPauser: mp)
+        await c.toggle()                          // recording
+        await c.cancelRecording()
+        XCTAssertEqual(mp.resumeCount, 1)
+    }
+
+    /// A finish/recognition error still resumes media (restore on every exit).
+    func testResumeOnFinishError() async {
+        let speech = MockSpeech()
+        speech.finishError = SpeechTranscriberEngine.EngineError.recognitionFailed("boom")
+        let mp = MockMediaPauser()
+        let c = makeController(speech: speech, mediaPauser: mp)
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(mp.resumeCount, 1)
+        guard case .error = c.state else { return XCTFail("expected error") }
+    }
+
+    /// Resume is NOT gated by the setting's current value: if the user turns the
+    /// setting off mid-recording, stopping still restores what was paused.
+    func testResumeFiresEvenIfSettingTurnedOffMidRecording() async {
+        let s = AppSettings(defaults: UserDefaults(suiteName: "pm.\(UUID().uuidString)")!)
+        let mp = MockMediaPauser()
+        let c = makeController(settings: s, mediaPauser: mp)
+        await c.toggle()                          // pause (setting on)
+        s.pauseMediaWhileRecording = false        // user flips it off
+        await c.toggle()                          // stop
+        XCTAssertEqual(mp.resumeCount, 1)
     }
 }

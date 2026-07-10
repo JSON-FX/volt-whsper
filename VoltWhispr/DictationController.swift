@@ -36,6 +36,7 @@ final class DictationController: ObservableObject {
     private let history: HistoryRecording
     private let usage: UsageRecording
     private let appContextReader: AppContextReading
+    private let mediaPauser: MediaPausing
     private let appleProvider: (_ options: CleanupOptions) -> CleanupProvider
     private let claudeProvider: (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider
 
@@ -48,6 +49,7 @@ final class DictationController: ObservableObject {
          history: HistoryRecording,
          usage: UsageRecording,
          appContextReader: AppContextReading,
+         mediaPauser: MediaPausing,
          appleProvider: @escaping (_ options: CleanupOptions) -> CleanupProvider,
          claudeProvider: @escaping (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider) {
         self.engine = engine
@@ -59,6 +61,7 @@ final class DictationController: ObservableObject {
         self.history = history
         self.usage = usage
         self.appContextReader = appContextReader
+        self.mediaPauser = mediaPauser
         self.appleProvider = appleProvider
         self.claudeProvider = claudeProvider
     }
@@ -73,7 +76,7 @@ final class DictationController: ObservableObject {
         case .cleaning:
             break   // busy: ignore hotkey presses while cleanup is in flight
         case .idle, .done, .error:
-            startRecording()
+            await startRecording()
         }
     }
 
@@ -97,11 +100,12 @@ final class DictationController: ObservableObject {
     func cancelRecording() async {
         guard case .recording = state else { return }
         _ = try? await engine.finishRecording()
+        await mediaPauser.resumeIfPaused()
         resetAudioLevels()
         state = .idle
     }
 
-    private func startRecording() {
+    private func startRecording() async {
         resetAudioLevels()
         didAutoPaste = false
         do {
@@ -110,6 +114,13 @@ final class DictationController: ObservableObject {
             state = .recording
         } catch {
             state = .error(message(for: error))
+            return
+        }
+        // Capture is already running (state set synchronously above), so awaiting
+        // the pause here can't delay it — worst case a fraction of a second of
+        // music bleeds into the very start, which cleanup absorbs.
+        if settings.pauseMediaWhileRecording {
+            await mediaPauser.pauseIfPlaying()
         }
     }
 
@@ -124,9 +135,11 @@ final class DictationController: ObservableObject {
         do {
             transcript = try await engine.finishRecording()
         } catch {
+            await mediaPauser.resumeIfPaused()
             state = .error(message(for: error))
             return
         }
+        await mediaPauser.resumeIfPaused()
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             state = .idle
             return

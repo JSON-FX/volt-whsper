@@ -33,6 +33,7 @@ struct DictationApp: App {
             history: history,
             usage: usage,
             appContextReader: AXAppContextReader(),
+            mediaPauser: NowPlayingMediaController(),
             appleProvider: { options in AppleIntelligenceCleanupService(options: options) },
             claudeProvider: { key, model, options in
                 ClaudeCleanupService(apiKey: key, model: model, options: options)
