@@ -73,6 +73,7 @@ final class AppSettings: ObservableObject {
         static let appContextAllowlist = "appContextAllowlist"
         static let inputDevice = "selectedInputDeviceUID"
         static let recordingPosition = "recordingPosition"
+        static let pauseMedia = "pauseMediaWhileRecording"
     }
 
     @Published var engine: CleanupEngine {
@@ -110,6 +111,12 @@ final class AppSettings: ObservableObject {
     /// requires Accessibility permission to actually paste (see `AutoPaster`).
     @Published var autoPaste: Bool {
         didSet { defaults.set(autoPaste, forKey: Key.autoPaste) }
+    }
+    /// Whether starting a dictation pauses the system Now Playing session
+    /// (Spotify, browser audio, Apple Music, …) and stopping resumes it.
+    /// Defaults to on. See `MediaPausing` / `NowPlayingMediaController`.
+    @Published var pauseMediaWhileRecording: Bool {
+        didSet { defaults.set(pauseMediaWhileRecording, forKey: Key.pauseMedia) }
     }
     @Published var appContextEnabled: Bool {
         didSet { defaults.set(appContextEnabled, forKey: Key.appContextEnabled) }
@@ -151,6 +158,8 @@ final class AppSettings: ObservableObject {
         self.customVocabularyRaw = defaults.string(forKey: Key.vocabulary) ?? ""
         self.autoPaste = defaults.object(forKey: Key.autoPaste) != nil
             ? defaults.bool(forKey: Key.autoPaste) : true
+        self.pauseMediaWhileRecording = defaults.object(forKey: Key.pauseMedia) != nil
+            ? defaults.bool(forKey: Key.pauseMedia) : true
         self.appContextEnabled = defaults.bool(forKey: Key.appContextEnabled)   // default false
         self.appContextAllowlist = Set(defaults.stringArray(forKey: Key.appContextAllowlist) ?? [])
         self.selectedInputDeviceUID = defaults.string(forKey: Key.inputDevice)  // default nil

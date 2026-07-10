@@ -20,6 +20,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.hotkey.modifiers, UInt32(controlKey | optionKey))
         XCTAssertEqual(s.cleanupStyle, .faithful)
         XCTAssertEqual(s.recordingPosition, .top)
+        XCTAssertTrue(s.pauseMediaWhileRecording)   // default on
     }
 
     func testRecordingPositionPersists() {
@@ -79,5 +80,12 @@ final class AppSettingsTests: XCTestCase {
         let reloaded = AppSettings(defaults: d)
         XCTAssertTrue(reloaded.appContextEnabled)
         XCTAssertEqual(reloaded.appContextAllowlist, ["com.tinyspeck.slackmacgap"])
+    }
+
+    func testPauseMediaWhileRecordingPersists() {
+        let d = makeDefaults()
+        XCTAssertTrue(AppSettings(defaults: d).pauseMediaWhileRecording)   // default on
+        AppSettings(defaults: d).pauseMediaWhileRecording = false
+        XCTAssertFalse(AppSettings(defaults: d).pauseMediaWhileRecording)  // explicit false persists
     }
 }
