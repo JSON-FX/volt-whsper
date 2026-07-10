@@ -74,7 +74,22 @@ actor NowPlayingMediaController: MediaPausing {
 
     /// Runs `perl <script> <framework> <args…>`, returning stdout on a clean
     /// (status 0) exit, or nil on any failure (missing files, launch error,
-    /// non-zero exit). Never throws.
+    /// non-zero exit, or watchdog timeout). Never throws.
+    ///
+    /// A 3s watchdog terminates the subprocess if it's still running past the
+    /// deadline — generous versus the normal <250ms round-trip (and a slow
+    /// cold start), but enough to bound a true wedge. A terminated process
+    /// exits non-zero, so a timeout degrades to the same nil no-op as every
+    /// other failure here; callers never see the difference.
+    ///
+    /// INVARIANT: this I/O is intentionally synchronous — no `await`/suspension
+    /// point occurs between launching the process and returning its result.
+    /// That means each call to `pauseIfPlaying`/`resumeIfPaused` runs
+    /// atomically on the actor from start to finish, which is what guarantees
+    /// pause-then-resume ordering (no other actor-isolated call can interleave
+    /// mid-adapter-call). WARNING: converting this to async Process I/O would
+    /// reintroduce a pause/resume interleaving race unless an explicit
+    /// re-entrancy guard is added.
     private func runAdapter(_ args: [String]) -> Data? {
         guard let scriptPath, let frameworkPath,
               FileManager.default.isExecutableFile(atPath: perlPath) else { return nil }
@@ -89,9 +104,12 @@ actor NowPlayingMediaController: MediaPausing {
         } catch {
             return nil
         }
+        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3.0, execute: watchdog)
         // Read before waiting so a large payload can't deadlock the pipe.
         let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        watchdog.cancel()
         guard process.terminationStatus == 0 else { return nil }
         return data
     }
