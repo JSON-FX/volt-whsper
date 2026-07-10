@@ -25,6 +25,7 @@ struct SettingsPane: View {
                 cleanupCard
                 appContextCard
                 autoPasteCard
+                pauseMediaCard
                 recordingIndicatorCard
                 shortcutCard
             }
@@ -160,6 +161,19 @@ struct SettingsPane: View {
                     .controlSize(.small)
                 }
             }
+        }
+    }
+
+    // MARK: - Pause media
+
+    private var pauseMediaCard: some View {
+        SettingsCard(
+            icon: "pause.circle",
+            title: "Pause media while recording",
+            subtitle: "Silence Spotify, browser audio, and other playback while you dictate, then resume it when you stop."
+        ) {
+            Toggle("Pause playback during dictation", isOn: $settings.pauseMediaWhileRecording)
+                .toggleStyle(.switch)
         }
     }
 
