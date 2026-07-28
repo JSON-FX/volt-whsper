@@ -1,24 +1,65 @@
 import Foundation
 import Carbon.HIToolbox
 
-enum CleanupEngine: String, CaseIterable, Codable {
+/// Which backend cleans up the transcript: the free on-device model, or one of
+/// the metered cloud providers.
+enum CleanupEngine: CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case appleIntelligence
-    case claude
-}
+    case cloud(CloudProvider)
 
-struct ClaudeModel: Identifiable, Hashable, Codable {
-    let id: String
-    let displayName: String
+    static var allCases: [CleanupEngine] {
+        [.appleIntelligence] + CloudProvider.allCases.map(CleanupEngine.cloud)
+    }
 
-    /// Built-in fallback list, used until the user fetches their live models
-    /// from the API via "Test & Save".
-    static let all: [ClaudeModel] = [
-        ClaudeModel(id: "claude-haiku-4-5", displayName: "Haiku 4.5 (fast)"),
-        ClaudeModel(id: "claude-sonnet-5", displayName: "Sonnet 5"),
-        ClaudeModel(id: "claude-opus-4-8", displayName: "Opus 4.8"),
-        ClaudeModel(id: "claude-fable-5", displayName: "Fable 5"),
-    ]
-    static let defaultID = "claude-haiku-4-5"
+    var id: String { storedValue }
+
+    /// Stable string used for both `UserDefaults` and `Codable`. A cloud engine
+    /// encodes as the bare provider rawValue, so `.cloud(.claude)` round-trips
+    /// through the literal "claude" the pre-multi-provider build wrote — an
+    /// existing install keeps its engine selection with no migration code.
+    var storedValue: String {
+        switch self {
+        case .appleIntelligence: return "appleIntelligence"
+        case .cloud(let provider): return provider.rawValue
+        }
+    }
+
+    init?(storedValue: String) {
+        if storedValue == "appleIntelligence" {
+            self = .appleIntelligence
+        } else if let provider = CloudProvider(rawValue: storedValue) {
+            self = .cloud(provider)
+        } else {
+            return nil
+        }
+    }
+
+    /// The metered provider backing this engine, or `nil` for on-device.
+    var provider: CloudProvider? {
+        if case .cloud(let provider) = self { return provider }
+        return nil
+    }
+
+    var displayName: String {
+        switch self {
+        case .appleIntelligence: return "On-device"
+        case .cloud(let provider): return provider.displayName
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let engine = CleanupEngine(storedValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "Unknown cleanup engine \"\(raw)\""))
+        }
+        self = engine
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(storedValue)
+    }
 }
 
 struct HotkeyConfig: Equatable {
@@ -62,10 +103,18 @@ final class AppSettings: ObservableObject {
 
     private enum Key {
         static let engine = "cleanupEngine"
-        static let model = "claudeModelID"
+        static let modelIDs = "modelIDByProvider"
+        static let models = "modelsByProvider"
+        static let fallbackProvider = "fallbackProvider"
+        /// Sentinel stored when the user picks "None" for the fallback.
+        static let noFallback = "none"
         static let hotkeyCode = "hotkeyKeyCode"
         static let hotkeyMods = "hotkeyModifiers"
-        static let claudeModels = "claudeModels"
+        /// Pre-multi-provider keys, read once at init and folded into the
+        /// per-provider dictionaries above. Kept (not deleted) so downgrading
+        /// to an older build doesn't lose the user's Claude model choice.
+        static let legacyClaudeModelID = "claudeModelID"
+        static let legacyClaudeModels = "claudeModels"
         static let vocabulary = "customVocabulary"
         static let autoPaste = "autoPaste"
         static let cleanupStyle = "cleanupStyle"
@@ -77,7 +126,18 @@ final class AppSettings: ObservableObject {
     }
 
     @Published var engine: CleanupEngine {
-        didSet { defaults.set(engine.rawValue, forKey: Key.engine) }
+        didSet { defaults.set(engine.storedValue, forKey: Key.engine) }
+    }
+    /// Which cloud provider to fall back to when on-device Apple Intelligence
+    /// fails or is unavailable. `nil` means "don't fall back — surface the
+    /// error". Defaults to `.claude`, which is exactly what the pre-DeepSeek
+    /// build did unconditionally.
+    @Published var fallbackProvider: CloudProvider? {
+        // Persist "none" rather than removing the key: `defaults.set(nil,…)`
+        // deletes it, which would make an explicit "no fallback" choice
+        // indistinguishable from "never configured" and silently revert to the
+        // `.claude` default on the next launch.
+        didSet { defaults.set(fallbackProvider?.rawValue ?? Key.noFallback, forKey: Key.fallbackProvider) }
     }
     /// The tone/register cleanup rewrites toward. Applies to both cleanup
     /// engines (Apple Intelligence + Claude). Defaults to `.faithful`, which
@@ -85,15 +145,20 @@ final class AppSettings: ObservableObject {
     @Published var cleanupStyle: CleanupStyle {
         didSet { defaults.set(cleanupStyle.rawValue, forKey: Key.cleanupStyle) }
     }
-    @Published var claudeModelID: String {
-        didSet { defaults.set(claudeModelID, forKey: Key.model) }
+    /// Selected model per provider, keyed by `CloudProvider.rawValue`. A missing
+    /// entry falls back to that provider's `defaultModelID` — read through
+    /// `modelID(for:)` rather than touching this directly.
+    @Published private(set) var modelIDByProvider: [String: String] {
+        didSet { defaults.set(modelIDByProvider, forKey: Key.modelIDs) }
     }
-    /// The Claude models offered in the picker. Defaults to the built-in list;
-    /// replaced with the user's live models when they run "Test & Save".
-    @Published var claudeModels: [ClaudeModel] {
+    /// Models offered in the picker per provider, keyed by
+    /// `CloudProvider.rawValue`. Empty until the user runs "Test & Save", at
+    /// which point it holds their live list; `models(for:)` falls back to the
+    /// provider's built-in list meanwhile.
+    @Published private(set) var modelsByProvider: [String: [CleanupModel]] {
         didSet {
-            if let data = try? JSONEncoder().encode(claudeModels) {
-                defaults.set(data, forKey: Key.claudeModels)
+            if let data = try? JSONEncoder().encode(modelsByProvider) {
+                defaults.set(data, forKey: Key.models)
             }
         }
     }
@@ -141,20 +206,67 @@ final class AppSettings: ObservableObject {
     /// Cleaned custom-vocabulary terms derived from `customVocabularyRaw`.
     var vocabularyTerms: [String] { Vocabulary.terms(from: customVocabularyRaw) }
 
+    // MARK: - Per-provider model selection
+
+    /// The model to use for `provider`, falling back to its built-in default.
+    func modelID(for provider: CloudProvider) -> String {
+        modelIDByProvider[provider.rawValue] ?? provider.defaultModelID
+    }
+
+    func setModelID(_ id: String, for provider: CloudProvider) {
+        modelIDByProvider[provider.rawValue] = id
+    }
+
+    /// The models offered in `provider`'s picker — the user's live list once
+    /// they've run "Test & Save", the built-in list until then.
+    func models(for provider: CloudProvider) -> [CleanupModel] {
+        let stored = modelsByProvider[provider.rawValue] ?? []
+        return stored.isEmpty ? provider.builtInModels : stored
+    }
+
+    func setModels(_ models: [CleanupModel], for provider: CloudProvider) {
+        modelsByProvider[provider.rawValue] = models
+    }
+
+    /// Drops `provider`'s fetched model list, reverting its picker to the
+    /// built-in one. Used when the user clears that provider's API key.
+    func resetModels(for provider: CloudProvider) {
+        modelsByProvider[provider.rawValue] = nil
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.engine = CleanupEngine(rawValue: defaults.string(forKey: Key.engine) ?? "")
+        self.engine = CleanupEngine(storedValue: defaults.string(forKey: Key.engine) ?? "")
             ?? .appleIntelligence
+        // Unset (never configured) means `.claude`, matching the unconditional
+        // Claude fallback earlier builds hard-coded; the "none" sentinel means
+        // the user deliberately turned fallback off.
+        switch defaults.string(forKey: Key.fallbackProvider) {
+        case .none: self.fallbackProvider = .claude
+        case Key.noFallback: self.fallbackProvider = nil
+        case .some(let raw): self.fallbackProvider = CloudProvider(rawValue: raw)
+        }
         self.cleanupStyle = CleanupStyle(rawValue: defaults.string(forKey: Key.cleanupStyle) ?? "")
             ?? .faithful
-        self.claudeModelID = defaults.string(forKey: Key.model) ?? ClaudeModel.defaultID
-        if let data = defaults.data(forKey: Key.claudeModels),
-           let models = try? JSONDecoder().decode([ClaudeModel].self, from: data),
-           !models.isEmpty {
-            self.claudeModels = models
-        } else {
-            self.claudeModels = ClaudeModel.all
+
+        // Per-provider model state, migrating the single-provider keys written
+        // by earlier builds into the `.claude` slot on first launch.
+        var modelIDs = defaults.dictionary(forKey: Key.modelIDs) as? [String: String] ?? [:]
+        if modelIDs.isEmpty, let legacy = defaults.string(forKey: Key.legacyClaudeModelID) {
+            modelIDs[CloudProvider.claude.rawValue] = legacy
         }
+        self.modelIDByProvider = modelIDs
+
+        var models: [String: [CleanupModel]] = [:]
+        if let data = defaults.data(forKey: Key.models),
+           let decoded = try? JSONDecoder().decode([String: [CleanupModel]].self, from: data) {
+            models = decoded
+        } else if let data = defaults.data(forKey: Key.legacyClaudeModels),
+                  let legacy = try? JSONDecoder().decode([CleanupModel].self, from: data),
+                  !legacy.isEmpty {
+            models[CloudProvider.claude.rawValue] = legacy
+        }
+        self.modelsByProvider = models
         self.customVocabularyRaw = defaults.string(forKey: Key.vocabulary) ?? ""
         self.autoPaste = defaults.object(forKey: Key.autoPaste) != nil
             ? defaults.bool(forKey: Key.autoPaste) : true

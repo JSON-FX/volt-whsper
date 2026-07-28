@@ -14,7 +14,7 @@ final class DictationControllerTests: XCTestCase {
         // unaffected — they pass concrete `MockProvider` values, which
         // still convert implicitly to the existential.
         apple: any CleanupProvider = MockProvider(.success("apple-clean")),
-        claude: MockProvider = MockProvider(.success("claude-clean")),
+        cloud: MockProvider = MockProvider(.success("cloud-clean")),
         pasteboard: MockPasteboard = MockPasteboard(),
         paster: MockPaster = MockPaster(),
         history: HistoryRecording = MockHistory(),
@@ -28,7 +28,7 @@ final class DictationControllerTests: XCTestCase {
             history: history, usage: usage, appContextReader: appContextReader,
             mediaPauser: mediaPauser,
             appleProvider: { _ in apple },
-            claudeProvider: { _, _, _ in claude }
+            cloudProvider: { _, _, _, _ in cloud }
         )
     }
 
@@ -56,7 +56,7 @@ final class DictationControllerTests: XCTestCase {
         let claude = MockProvider(.success("via claude"))
         let c = makeController(keychain: MockKeychain(key: "sk-ant"),
                                availability: MockAvailability(.unavailable("off")),
-                               claude: claude)
+                               cloud: claude)
         await c.toggle(); await c.toggle()
         XCTAssertEqual(claude.receivedTranscript, "hello world")
         XCTAssertEqual(c.state, .done(preview: "via claude"))
@@ -71,10 +71,93 @@ final class DictationControllerTests: XCTestCase {
 
     func testClaudeEngineWithoutKeyErrors() async {
         let s = AppSettings(defaults: UserDefaults(suiteName: "ctl.\(UUID().uuidString)")!)
-        s.engine = .claude
+        s.engine = .cloud(.claude)
         let c = makeController(settings: s, keychain: MockKeychain(key: nil))
         await c.toggle(); await c.toggle()
         guard case .error = c.state else { return XCTFail("expected error") }
+    }
+
+    // MARK: - Provider selection & fallback
+
+    /// Selecting the DeepSeek engine must route to DeepSeek — with DeepSeek's
+    /// own key and its own selected model, not Claude's.
+    func testDeepSeekEngineUsesDeepSeekKeyAndModel() async {
+        let s = settings()
+        s.engine = .cloud(.deepseek)
+        s.setModelID("deepseek-v4-pro", for: .deepseek)
+        s.setModelID("claude-opus-4-8", for: .claude)
+
+        var seen: (CloudProvider, String, String)?
+        let provider = MockProvider(.success("via deepseek"))
+        let c = DictationController(
+            engine: MockSpeech(), settings: s,
+            keychain: MockKeychain(keys: [.claude: "sk-ant", .deepseek: "sk-ds"]),
+            availability: MockAvailability(.available), pasteboard: MockPasteboard(),
+            paster: MockPaster(), history: MockHistory(), usage: MockUsage(),
+            appContextReader: MockAppContextReader(), mediaPauser: MockMediaPauser(),
+            appleProvider: { _ in MockProvider(.success("apple")) },
+            cloudProvider: { p, key, model, _ in seen = (p, key, model); return provider })
+
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(seen?.0, .deepseek)
+        XCTAssertEqual(seen?.1, "sk-ds")
+        XCTAssertEqual(seen?.2, "deepseek-v4-pro")
+        XCTAssertEqual(c.state, .done(preview: "via deepseek"))
+    }
+
+    /// The fallback target is the configured provider, not a hard-coded Claude.
+    func testAppleFallbackHonoursConfiguredProvider() async {
+        let s = settings()
+        s.fallbackProvider = .deepseek
+
+        var seen: CloudProvider?
+        let fallback = MockProvider(.success("via deepseek"))
+        let c = DictationController(
+            engine: MockSpeech(), settings: s,
+            keychain: MockKeychain(keys: [.claude: "sk-ant", .deepseek: "sk-ds"]),
+            availability: MockAvailability(.unavailable("off")), pasteboard: MockPasteboard(),
+            paster: MockPaster(), history: MockHistory(), usage: MockUsage(),
+            appContextReader: MockAppContextReader(), mediaPauser: MockMediaPauser(),
+            appleProvider: { _ in MockProvider(.failure(.refused)) },
+            cloudProvider: { p, _, _, _ in seen = p; return fallback })
+
+        await c.toggle(); await c.toggle()
+        XCTAssertEqual(seen, .deepseek)
+        XCTAssertEqual(c.state, .done(preview: "via deepseek"))
+    }
+
+    /// Fallback set to "None" surfaces the on-device error instead of silently
+    /// spending money at a cloud provider.
+    func testNoFallbackProviderSurfacesErrorEvenWithKeysSaved() async {
+        let s = settings()
+        s.fallbackProvider = nil
+        let cloud = MockProvider(.success("should not run"))
+        let c = makeController(settings: s,
+                               keychain: MockKeychain(key: "sk-ant"),
+                               availability: MockAvailability(.unavailable("off")),
+                               cloud: cloud)
+        await c.toggle(); await c.toggle()
+        guard case .error = c.state else { return XCTFail("expected error, got \(c.state)") }
+        XCTAssertNil(cloud.receivedTranscript)
+    }
+
+    /// Fallback configured but that provider has no key: fall through to the
+    /// error rather than calling it with an empty key.
+    func testFallbackWithoutKeyForThatProviderErrors() async {
+        let s = settings()
+        s.fallbackProvider = .deepseek
+        let cloud = MockProvider(.success("should not run"))
+        let c = makeController(settings: s,
+                               keychain: MockKeychain(keys: [.claude: "sk-ant"]),
+                               availability: MockAvailability(.unavailable("off")),
+                               cloud: cloud)
+        await c.toggle(); await c.toggle()
+        guard case .error = c.state else { return XCTFail("expected error, got \(c.state)") }
+        XCTAssertNil(cloud.receivedTranscript)
+    }
+
+    private func settings() -> AppSettings {
+        AppSettings(defaults: UserDefaults(suiteName: "ctl.\(UUID().uuidString)")!)
     }
 
     func testEmptyTranscriptReturnsToIdle() async {
@@ -99,7 +182,7 @@ final class DictationControllerTests: XCTestCase {
         let claude = MockProvider(.success("via claude"))
         let pb = MockPasteboard()
         let c = makeController(keychain: MockKeychain(key: "sk-ant"),
-                               apple: apple, claude: claude, pasteboard: pb)
+                               apple: apple, cloud: claude, pasteboard: pb)
         await c.toggle(); await c.toggle()
         XCTAssertEqual(claude.receivedTranscript, "hello world")
         XCTAssertEqual(pb.written, "via claude")
@@ -225,7 +308,7 @@ final class DictationControllerTests: XCTestCase {
             appContextReader: reader,
             mediaPauser: MockMediaPauser(),
             appleProvider: { opts in captured = opts; return apple },
-            claudeProvider: { _, _, _ in apple })
+            cloudProvider: { _, _, _, _ in apple })
         await c.toggle(); await c.toggle()
         XCTAssertEqual(reader.readCount, 1)
         XCTAssertEqual(captured?.appContext, ctx)
@@ -237,13 +320,13 @@ final class DictationControllerTests: XCTestCase {
     /// and frozen cost. Haiku 4.5 is $1/MTok in + $5/MTok out, so 1M+1M = $6.
     func testClaudeCleanupRecordsUsageWithCost() async {
         let s = AppSettings(defaults: UserDefaults(suiteName: "u.\(UUID().uuidString)")!)
-        s.engine = .claude
-        s.claudeModelID = "claude-haiku-4-5"
+        s.engine = .cloud(.claude)
+        s.setModelID("claude-haiku-4-5", for: .claude)
         let claude = MockProvider(.success("clean"),
                                   usage: TokenUsage(inputTokens: 1_000_000, outputTokens: 1_000_000))
         let usage = MockUsage()
         let c = makeController(settings: s, keychain: MockKeychain(key: "sk-ant"),
-                               claude: claude, usage: usage)
+                               cloud: claude, usage: usage)
         await c.toggle(); await c.toggle()
         XCTAssertEqual(usage.recorded.count, 1)
         let r = usage.recorded.first
@@ -251,6 +334,31 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(r?.inputTokens, 1_000_000)
         XCTAssertEqual(r?.outputTokens, 1_000_000)
         XCTAssertEqual(r?.costUSD ?? -1, 6.0, accuracy: 0.0001)
+    }
+
+    /// A DeepSeek cleanup records the provider, the cache-hit split, and a cost
+    /// that reflects the discounted cached rate.
+    func testDeepSeekCleanupRecordsProviderAndCacheSplit() async {
+        let s = settings()
+        s.engine = .cloud(.deepseek)
+        s.setModelID("deepseek-v4-flash", for: .deepseek)
+        let cloud = MockProvider(.success("clean"),
+                                 usage: TokenUsage(inputTokens: 1_000_000,
+                                                   cachedInputTokens: 960_000,
+                                                   outputTokens: 0))
+        let usage = MockUsage()
+        let c = makeController(settings: s,
+                               keychain: MockKeychain(keys: [.deepseek: "sk-ds"]),
+                               cloud: cloud, usage: usage)
+        await c.toggle(); await c.toggle()
+
+        XCTAssertEqual(usage.recorded.count, 1)
+        let r = usage.recorded.first
+        XCTAssertEqual(r?.providerID, "deepseek")
+        XCTAssertEqual(r?.modelID, "deepseek-v4-flash")
+        XCTAssertEqual(r?.cachedInputTokens, 960_000)
+        // 40k miss @ $0.14/MTok + 960k hit @ $0.0028/MTok
+        XCTAssertEqual(r?.costUSD ?? -1, 0.04 * 0.14 + 0.96 * 0.0028, accuracy: 1e-9)
     }
 
     /// On-device Apple Intelligence cleanup is free — no usage recorded.
@@ -270,7 +378,7 @@ final class DictationControllerTests: XCTestCase {
                                   usage: TokenUsage(inputTokens: 500, outputTokens: 200))
         let usage = MockUsage()
         let c = makeController(keychain: MockKeychain(key: "sk-ant"),
-                               apple: apple, claude: claude, usage: usage)
+                               apple: apple, cloud: claude, usage: usage)
         await c.toggle(); await c.toggle()
         XCTAssertEqual(usage.recorded.count, 1)
         XCTAssertEqual(usage.recorded.first?.outputTokens, 200)

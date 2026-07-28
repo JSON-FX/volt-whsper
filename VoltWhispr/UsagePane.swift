@@ -182,12 +182,21 @@ struct UsagePane: View {
         return f.string(from: Date())
     }
 
-    /// Friendly model name — the user's live model list first, then the built-in
-    /// names, then the raw id as a last resort.
+    /// Friendly model name — the user's live model lists first, then the
+    /// built-in names, then the raw id as a last resort. Searches every
+    /// provider, since history spans whichever ones have been used.
     private func modelName(_ id: String) -> String {
-        settings.claudeModels.first(where: { $0.id == id })?.displayName
-            ?? ClaudeModel.all.first(where: { $0.id == id })?.displayName
-            ?? id
+        for provider in CloudProvider.allCases {
+            if let name = settings.models(for: provider).first(where: { $0.id == id })?.displayName {
+                return name
+            }
+        }
+        for provider in CloudProvider.allCases {
+            if let name = provider.builtInModels.first(where: { $0.id == id })?.displayName {
+                return name
+            }
+        }
+        return id
     }
 }
 

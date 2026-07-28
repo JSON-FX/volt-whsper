@@ -13,10 +13,23 @@ struct SettingsPane: View {
     @ObservedObject var frontmostTracker: FrontmostAppTracker
 
     @State private var apiKeyField = ""
-    @State private var keySaved = false
+    /// Which provider's key/model the Cleanup card is currently editing. Starts
+    /// on the selected engine's provider so the card opens on whatever the user
+    /// is actually using; independent of `settings.engine` thereafter, so they
+    /// can configure one provider while running another.
+    @State private var editingProvider: CloudProvider = .claude
+    /// Whether a key is saved, per provider. Populated from an existence check
+    /// that never reads the secret (see `KeychainHelper.hasKey(for:)`).
+    @State private var keySavedByProvider: [CloudProvider: Bool] = [:]
     @State private var keyStatus: String?
     @State private var testingKey = false
     @State private var recordingHotkey = false
+
+    private var keySaved: Bool { keySavedByProvider[editingProvider] ?? false }
+
+    /// Picker tag for "no fallback". Never collides with a provider rawValue —
+    /// `CleanupContractTests` asserts that.
+    private static let noFallbackTag = "none"
 
     var body: some View {
         ScrollView {
@@ -37,7 +50,10 @@ struct SettingsPane: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         // Existence check only — does NOT read the secret, so it won't trigger
         // the Keychain "confidential information" prompt on every window open.
-        .onAppear { keySaved = keychain.hasKey() }
+        .onAppear {
+            editingProvider = settings.engine.provider ?? settings.fallbackProvider ?? .claude
+            refreshKeyPresence()
+        }
     }
 
     private var masthead: some View {
@@ -55,11 +71,29 @@ struct SettingsPane: View {
         SettingsCard(
             icon: "sparkles",
             title: "Cleanup",
-            subtitle: "Claude polishes your dictation in the cloud. On-device Apple Intelligence needs no key."
+            subtitle: "Cloud providers polish your dictation and need an API key. On-device Apple Intelligence needs none."
         ) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Which provider this card is configuring. Switching it only
+                // changes what's being edited — it does NOT change the engine
+                // in use, which lives in the menu bar popover.
+                Picker(selection: $editingProvider) {
+                    ForEach(CloudProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                } label: { EmptyView() }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .onChange(of: editingProvider) {
+                    // Never carry a half-typed secret across to another
+                    // provider's field — it would be saved to the wrong item.
+                    apiKeyField = ""
+                    keyStatus = nil
+                }
+
                 HStack(spacing: 8) {
-                    SecureField(keySaved ? "Key saved — paste a new one to replace it" : "Anthropic API key",
+                    SecureField(keySaved ? "Key saved — paste a new one to replace it"
+                                         : "\(editingProvider.displayName) API key",
                                 text: $apiKeyField)
                         .textFieldStyle(.roundedBorder)
                     Button(testingKey ? "Testing…" : "Test & Save") {
@@ -67,22 +101,75 @@ struct SettingsPane: View {
                     }
                     .disabled(testingKey || apiKeyField.isEmpty)
                     Button("Clear") {
-                        keychain.deleteAPIKey()
+                        keychain.deleteAPIKey(for: editingProvider)
                         apiKeyField = ""
-                        keySaved = false
+                        keySavedByProvider[editingProvider] = false
                         keyStatus = nil
-                        settings.claudeModels = ClaudeModel.all
+                        settings.resetModels(for: editingProvider)
                     }
                     .disabled(!keySaved && apiKeyField.isEmpty)
                 }
+
                 if let keyStatus {
                     Text(keyStatus).font(.caption).foregroundStyle(.secondary)
                 } else if keySaved {
                     Label("A key is saved to your Keychain.", systemImage: "checkmark.seal.fill")
                         .font(.caption).foregroundStyle(Volt.signal)
+                } else {
+                    Link("Get a \(editingProvider.displayName) API key",
+                         destination: editingProvider.consoleURL)
+                        .font(.caption)
+                }
+
+                Divider().padding(.vertical, 2)
+
+                HStack {
+                    Text("Model").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Picker(selection: Binding(
+                        get: { settings.modelID(for: editingProvider) },
+                        set: { settings.setModelID($0, for: editingProvider) }
+                    )) {
+                        ForEach(settings.models(for: editingProvider)) { model in
+                            Text(model.displayName).tag(model.id)
+                        }
+                    } label: { EmptyView() }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Fallback provider").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Used when on-device cleanup fails or is unavailable.")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    // Bound through a non-optional String proxy: SwiftUI pickers
+                    // with `Optional` tags are a well-known silent-failure mode
+                    // (selection quietly fails to stick), and the "none"
+                    // sentinel is what gets persisted anyway.
+                    Picker(selection: Binding(
+                        get: { settings.fallbackProvider?.rawValue ?? Self.noFallbackTag },
+                        set: { settings.fallbackProvider = CloudProvider(rawValue: $0) }
+                    )) {
+                        Text("None").tag(Self.noFallbackTag)
+                        ForEach(CloudProvider.allCases) { provider in
+                            Text(provider.displayName).tag(provider.rawValue)
+                        }
+                    } label: { EmptyView() }
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
         }
+    }
+
+    /// Re-reads which providers have a key saved. Existence checks only — never
+    /// reads a secret, so this can't trigger a Keychain prompt.
+    private func refreshKeyPresence() {
+        keySavedByProvider = Dictionary(uniqueKeysWithValues:
+            CloudProvider.allCases.map { ($0, keychain.hasKey(for: $0)) })
     }
 
     // MARK: - App-aware context
@@ -97,7 +184,7 @@ struct SettingsPane: View {
                 Toggle("Read the front app's on-screen text", isOn: $settings.appContextEnabled)
                     .toggleStyle(.switch)
                 if settings.appContextEnabled {
-                    Text("With the Claude engine, that on-screen text is sent to the cloud alongside your dictation.")
+                    Text("With a cloud engine, that on-screen text is sent to the provider alongside your dictation.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -228,24 +315,30 @@ struct SettingsPane: View {
         }
     }
 
-    /// Validate the entered key against the Anthropic Models API; on success,
-    /// save it to the Keychain and populate the model picker with the live list.
+    /// Validate the entered key against the selected provider's models endpoint;
+    /// on success, save it to that provider's Keychain item and populate its
+    /// model picker with the live list.
     private func testAndSaveKey() async {
+        // Pin the provider for the whole async operation: the user can switch
+        // the segmented control mid-request, and resolving `editingProvider`
+        // afterwards would save the key under the wrong provider.
+        let provider = editingProvider
+        let key = apiKeyField
         testingKey = true
         keyStatus = "Testing…"
         defer { testingKey = false }
         do {
-            let models = try await ClaudeModelsService().listModels(apiKey: apiKeyField)
-            keychain.save(apiKeyField)
-            keySaved = true
-            apiKeyField = ""
+            let models = try await provider.modelsService().listModels(apiKey: key)
+            keychain.save(key, for: provider)
+            keySavedByProvider[provider] = true
+            if provider == editingProvider { apiKeyField = "" }
             if !models.isEmpty {
-                settings.claudeModels = models
-                if !models.contains(where: { $0.id == settings.claudeModelID }) {
-                    settings.claudeModelID = models.first!.id
+                settings.setModels(models, for: provider)
+                if !models.contains(where: { $0.id == settings.modelID(for: provider) }) {
+                    settings.setModelID(models[0].id, for: provider)
                 }
             }
-            keyStatus = "✓ Key works — \(models.count) models loaded"
+            keyStatus = "✓ \(provider.displayName) key works — \(models.count) models loaded"
         } catch {
             keyStatus = "✗ \(keyErrorMessage(error))"
         }
@@ -258,8 +351,15 @@ struct SettingsPane: View {
         case CleanupError.network(let m):
             return "Network error: \(m)"
         case CleanupError.apiError(let m):
-            return (m.contains("authentication_error") || m.contains("invalid x-api-key"))
-                ? "Invalid API key" : "API error"
+            // Anthropic reports a bad key as `authentication_error` /
+            // `invalid x-api-key`; OpenAI-format providers use
+            // `invalid_request_error` with "Authentication Fails".
+            let lowered = m.lowercased()
+            let isAuth = lowered.contains("authentication")
+                || lowered.contains("invalid x-api-key")
+                || lowered.contains("invalid_api_key")
+                || lowered.contains("unauthorized")
+            return isAuth ? "Invalid API key" : "API error"
         default:
             return "Couldn't verify key"
         }

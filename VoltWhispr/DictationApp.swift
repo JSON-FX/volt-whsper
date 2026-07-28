@@ -35,8 +35,8 @@ struct DictationApp: App {
             appContextReader: AXAppContextReader(),
             mediaPauser: NowPlayingMediaController(),
             appleProvider: { options in AppleIntelligenceCleanupService(options: options) },
-            claudeProvider: { key, model, options in
-                ClaudeCleanupService(apiKey: key, model: model, options: options)
+            cloudProvider: { provider, key, model, options in
+                provider.cleanupService(apiKey: key, model: model, options: options)
             }
         )
         _settings = StateObject(wrappedValue: settings)

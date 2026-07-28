@@ -4,8 +4,20 @@ import Foundation
 /// means the backend is free (on-device Apple Intelligence) — nothing billed,
 /// nothing recorded to usage.
 struct TokenUsage: Sendable, Equatable {
+    /// TOTAL input tokens, cached ones included.
     let inputTokens: Int
+    /// The portion of `inputTokens` served from the provider's prompt cache, billed
+    /// at a steeply discounted rate. Always 0 for Claude (we send no
+    /// `cache_control`); frequently non-zero for providers that cache
+    /// automatically, since our system prompt is large and constant.
+    let cachedInputTokens: Int
     let outputTokens: Int
+
+    init(inputTokens: Int, cachedInputTokens: Int = 0, outputTokens: Int) {
+        self.inputTokens = inputTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.outputTokens = outputTokens
+    }
 }
 
 /// What a cleanup produces: the cleaned text, plus token usage when the backend

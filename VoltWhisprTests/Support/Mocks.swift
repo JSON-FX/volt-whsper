@@ -113,10 +113,20 @@ final class BlockingProvider: CleanupProvider, @unchecked Sendable {
     }
 }
 
-final class MockKeychain: KeychainReading {
-    var key: String?
-    init(key: String? = nil) { self.key = key }
-    func readAPIKey() -> String? { key }
+/// Keys per provider. `init(key:)` seeds every provider with the same key —
+/// the common case for tests that don't care which provider ran — while
+/// `init(keys:)` distinguishes them (e.g. "DeepSeek configured, Claude not").
+final class MockKeychain: KeychainReading, @unchecked Sendable {
+    var keys: [CloudProvider: String]
+
+    init(key: String? = nil) {
+        keys = key.map { k in
+            Dictionary(uniqueKeysWithValues: CloudProvider.allCases.map { ($0, k) })
+        } ?? [:]
+    }
+    init(keys: [CloudProvider: String]) { self.keys = keys }
+
+    func apiKey(for provider: CloudProvider) -> String? { keys[provider] }
 }
 
 final class MockAvailability: AppleIntelligenceAvailabilityChecking {

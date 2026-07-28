@@ -80,8 +80,9 @@ struct MenuBarView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Cleanup engine").font(.subheadline).foregroundStyle(.secondary)
                 Picker(selection: $settings.engine) {
-                    Text("On-device").tag(CleanupEngine.appleIntelligence)
-                    Text("Claude").tag(CleanupEngine.claude)
+                    ForEach(CleanupEngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
                 } label: { EmptyView() }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -97,9 +98,14 @@ struct MenuBarView: View {
                 ForEach(CleanupStyle.allCases) { Text($0.displayName).tag($0) }
             }
 
-            if settings.engine == .claude {
-                compactPicker("Model", selection: $settings.claudeModelID) {
-                    ForEach(settings.claudeModels) { model in Text(model.displayName).tag(model.id) }
+            if let provider = settings.engine.provider {
+                compactPicker("Model", selection: Binding(
+                    get: { settings.modelID(for: provider) },
+                    set: { settings.setModelID($0, for: provider) }
+                )) {
+                    ForEach(settings.models(for: provider)) { model in
+                        Text(model.displayName).tag(model.id)
+                    }
                 }
             }
         }
@@ -124,9 +130,10 @@ struct MenuBarView: View {
     }
 
     private var engineHelp: String {
-        settings.engine == .appleIntelligence
-            ? "Runs on your Mac — nothing leaves the device."
-            : "Sends your dictation to Anthropic to clean up."
+        guard let provider = settings.engine.provider else {
+            return "Runs on your Mac — nothing leaves the device."
+        }
+        return "Sends your dictation to \(provider.vendorName) to clean up."
     }
 
     // MARK: - Last dictation

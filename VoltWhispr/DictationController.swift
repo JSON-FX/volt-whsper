@@ -38,7 +38,8 @@ final class DictationController: ObservableObject {
     private let appContextReader: AppContextReading
     private let mediaPauser: MediaPausing
     private let appleProvider: (_ options: CleanupOptions) -> CleanupProvider
-    private let claudeProvider: (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider
+    private let cloudProvider: (_ provider: CloudProvider, _ apiKey: String, _ model: String,
+                                _ options: CleanupOptions) -> CleanupProvider
 
     init(engine: SpeechDictating,
          settings: AppSettings,
@@ -51,7 +52,8 @@ final class DictationController: ObservableObject {
          appContextReader: AppContextReading,
          mediaPauser: MediaPausing,
          appleProvider: @escaping (_ options: CleanupOptions) -> CleanupProvider,
-         claudeProvider: @escaping (_ apiKey: String, _ model: String, _ options: CleanupOptions) -> CleanupProvider) {
+         cloudProvider: @escaping (_ provider: CloudProvider, _ apiKey: String, _ model: String,
+                                   _ options: CleanupOptions) -> CleanupProvider) {
         self.engine = engine
         self.settings = settings
         self.keychain = keychain
@@ -63,7 +65,7 @@ final class DictationController: ObservableObject {
         self.appContextReader = appContextReader
         self.mediaPauser = mediaPauser
         self.appleProvider = appleProvider
-        self.claudeProvider = claudeProvider
+        self.cloudProvider = cloudProvider
     }
 
     var isRecording: Bool { state == .recording }
@@ -165,8 +167,8 @@ final class DictationController: ObservableObject {
 
     /// Run cleanup for the configured engine, with graceful fallback: if the
     /// on-device model fails (most often a guardrail false-positive on benign
-    /// text) and a Claude key is configured, retry with Claude rather than
-    /// failing outright.
+    /// text) and the configured fallback provider has a key, retry there rather
+    /// than failing outright.
     private func cleanup(_ transcript: String) async throws -> String {
         let appContext = settings.appContextEnabled
             ? appContextReader.readContext(allowlist: settings.appContextAllowlist)
@@ -182,39 +184,54 @@ final class DictationController: ObservableObject {
                     // On-device: free, so no usage is recorded.
                     return try await appleProvider(options).clean(transcript).text
                 } catch {
-                    guard let key = keychain.readAPIKey(), !key.isEmpty else { throw error }
-                    return try await cleanWithClaude(key, options, transcript)
+                    guard let fallback = configuredFallback() else { throw error }
+                    return try await cleanWithCloud(fallback.provider, fallback.key, options, transcript)
                 }
             case .unavailable(let reason):
-                if let key = keychain.readAPIKey(), !key.isEmpty {
-                    return try await cleanWithClaude(key, options, transcript)
+                if let fallback = configuredFallback() {
+                    return try await cleanWithCloud(fallback.provider, fallback.key, options, transcript)
                 }
                 throw CleanupError.appleIntelligenceUnavailable(reason: reason)
             }
-        case .claude:
-            if let key = keychain.readAPIKey(), !key.isEmpty {
-                return try await cleanWithClaude(key, options, transcript)
+        case .cloud(let provider):
+            guard let key = keychain.apiKey(for: provider), !key.isEmpty else {
+                throw CleanupError.missingAPIKey
             }
-            throw CleanupError.missingAPIKey
+            return try await cleanWithCloud(provider, key, options, transcript)
         }
     }
 
-    /// Run cleanup on Claude and record its metered token usage (with the
+    /// The provider to fall back to when on-device cleanup can't run, or `nil`
+    /// if the user turned fallback off or that provider has no key saved.
+    private func configuredFallback() -> (provider: CloudProvider, key: String)? {
+        guard let provider = settings.fallbackProvider,
+              let key = keychain.apiKey(for: provider), !key.isEmpty else { return nil }
+        return (provider, key)
+    }
+
+    /// Run cleanup on a metered provider and record its token usage (with the
     /// cost frozen at this moment) before returning the cleaned text. Every
-    /// Claude path — the `.claude` engine and both Apple-Intelligence fallbacks
-    /// — funnels through here so recording can't be forgotten at a call site.
-    private func cleanWithClaude(_ key: String, _ options: CleanupOptions, _ transcript: String) async throws -> String {
-        let model = settings.claudeModelID
-        let result = try await claudeProvider(key, model, options).clean(transcript)
+    /// cloud path — a selected cloud engine and both Apple-Intelligence
+    /// fallbacks — funnels through here so recording can't be forgotten at a
+    /// call site.
+    private func cleanWithCloud(_ provider: CloudProvider,
+                                _ key: String,
+                                _ options: CleanupOptions,
+                                _ transcript: String) async throws -> String {
+        let model = settings.modelID(for: provider)
+        let result = try await cloudProvider(provider, key, model, options).clean(transcript)
         if let u = result.usage {
             let now = Date()
             usage.record(UsageRecord(
                 date: now,
+                providerID: provider.rawValue,
                 modelID: model,
                 inputTokens: u.inputTokens,
+                cachedInputTokens: u.cachedInputTokens,
                 outputTokens: u.outputTokens,
                 costUSD: ModelPricing.cost(modelID: model,
                                            inputTokens: u.inputTokens,
+                                           cachedInputTokens: u.cachedInputTokens,
                                            outputTokens: u.outputTokens,
                                            on: now)
             ))
@@ -232,11 +249,11 @@ final class DictationController: ObservableObject {
     private func message(for error: Error) -> String {
         switch error {
         case CleanupError.appleIntelligenceUnavailable:
-            return "Apple Intelligence is unavailable. Enable it in System Settings or add a Claude API key."
+            return "Apple Intelligence is unavailable. Enable it in System Settings, or set a fallback provider and add its API key."
         case CleanupError.missingAPIKey:
-            return "No Claude API key set. Add one in Settings."
+            return "No \(settings.engine.displayName) API key set. Add one in Settings."
         case CleanupError.refused:
-            return "The cleanup model declined this text (a content-filter false-positive). Add a Claude API key for reliable results, or rephrase and try again."
+            return "The cleanup model declined this text (a content-filter false-positive). Add a cloud provider's API key for reliable results, or rephrase and try again."
         case CleanupError.network(let m):
             return "Network error: \(m)"
         case CleanupError.apiError(let m):
